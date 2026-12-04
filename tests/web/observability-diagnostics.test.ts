@@ -33,6 +33,30 @@ describe('unified Diagnostics projections', () => {
   const capture=createDiagnosticsCapture({...diagnosticFixture(),parserDiagnostics:[{code:'clock',severity:'warning',message:'Observed clock',recoverable:true,timeMs:6857.53,sourceIntegrity:{kind:'timestamp-gap',breaksContinuity:true,evidence}}]});
   const retained=capture.parserDiagnostics[0]!.sourceIntegrity!.evidence!;expect(retained).not.toHaveProperty('rawPayload');expect(retained.relatedCrcRecords).toEqual([8]);expect(Object.isFrozen(retained)).toBe(true);evidence.relatedCrcRecords.push(9);expect(retained.relatedCrcRecords).toEqual([8]);
  });
+ it('exports selected clock, CRC anchor, and physical-tail provenance as structured evidence', () => {
+  const timeAuthority = {
+    source: 'recorded-time' as const, policyVersion: 1, reason: 'validated-recorded-time',
+    fieldIndex: 0, unit: 's', originIndex: 0, originSeconds: 2, trustedStartMs: 0, trustedEndMs: 30,
+  };
+  const incompleteTail = {kind: 'logger-record' as const, actualBytes: 4, expectedBytes: 9, missingBytes: 5};
+  const evidence = {
+    classification: 'crc-exclusion' as const, timeAnchor: 'trusted-neighbors' as const,
+    fromRecordIndex: 1, toRecordIndex: 3, fromTimeMs: 10, toTimeMs: 30,
+    deltaMs: 20, durationMs: 20, cadenceSampleCount: 0, relatedCrcRecords: [2],
+  };
+  const input = {
+    ...diagnosticFixture().parserDiagnostics[0]!, timeAuthority, incompleteTail,
+    sourceIntegrity: {kind: 'corrupt-record' as const, breaksContinuity: true, evidence},
+  };
+  const capture = createDiagnosticsCapture({...diagnosticFixture(), parserDiagnostics: [input]});
+  expect(structuredDiagnostics(capture).parserDiagnostics).toEqual([input]);
+  expect(Object.isFrozen(capture.parserDiagnostics[0]?.timeAuthority)).toBe(true);
+  expect(Object.isFrozen(capture.parserDiagnostics[0]?.incompleteTail)).toBe(true);
+  timeAuthority.trustedEndMs = 99;
+  incompleteTail.actualBytes = 1;
+  expect(capture.parserDiagnostics[0]?.timeAuthority?.trustedEndMs).toBe(30);
+  expect(capture.parserDiagnostics[0]?.incompleteTail?.actualBytes).toBe(4);
+ });
  it('keeps absent optional integrity fields absent and preserves corruption semantics', () => {
   const plain = { code: 'legacy', severity: 'info' as const, message: 'Legacy', recoverable: true };
   const corrupt = { ...plain, timeMs: 250, sourceIntegrity: { kind: 'corrupt-record' as const, breaksContinuity: true } };

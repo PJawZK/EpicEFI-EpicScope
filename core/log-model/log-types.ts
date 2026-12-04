@@ -57,6 +57,18 @@ export interface SourceIntegrityDiagnosticMetadata {
   readonly evidence?: SourceContinuityEvidence;
 }
 
+export interface TimeAuthorityProvenance {
+  readonly source: 'recorded-time' | 'header-clock';
+  readonly policyVersion: number;
+  readonly reason: string;
+  readonly trustedStartMs: number;
+  readonly trustedEndMs: number;
+  readonly fieldIndex?: number;
+  readonly unit?: string;
+  readonly originIndex?: number;
+  readonly originSeconds?: number;
+}
+
 export interface ParserDiagnostic {
   readonly code: string;
   readonly severity: ParserDiagnosticSeverity;
@@ -74,6 +86,7 @@ export interface ParserDiagnostic {
   readonly timeMs?: number;
   /** Optional source-integrity semantics used by presentation without re-parsing diagnostic text. */
   readonly sourceIntegrity?: SourceIntegrityDiagnosticMetadata;
+  readonly timeAuthority?: TimeAuthorityProvenance;
 }
 
 export interface LogSourceIdentity {

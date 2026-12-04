@@ -2,7 +2,7 @@ import type { LogMarker, ParserDiagnostic, SourceContinuityEvidence } from '../.
 import { continuityEvidenceText, projectMlgContinuityDiagnostics } from './mlg-continuity';
 import { annotateMlgSourceIntegrityDiagnostics } from './mlg-integrity';
 import { BLOCK_HEADER_LENGTH, type MlgRecordIndex } from './mlg-records';
-import type { MlgTimeCandidate } from './mlg-time-authority';
+import { MLG_TIME_POLICY_VERSION, type MlgTimeCandidate } from './mlg-time-authority';
 
 function offsetBound(offsets: Float64Array, offset: number): number {
   let lo = 0, hi = offsets.length;
@@ -24,6 +24,16 @@ export function projectMlgTimeDiagnostics(
     code: 'mlg-time-authority',
     severity: 'info',
     recoverable: true,
+    timeAuthority: {
+      source: clock.source,
+      policyVersion: MLG_TIME_POLICY_VERSION,
+      reason: clock.reason,
+      trustedStartMs: clock.trustedStartMs,
+      trustedEndMs: clock.trustedEndMs,
+      ...(clock.field ? {fieldIndex: clock.field.index, unit: clock.field.units} : {}),
+      ...(clock.originIndex === undefined ? {} : {originIndex: clock.originIndex}),
+      ...(clock.originSeconds === undefined ? {} : {originSeconds: clock.originSeconds}),
+    },
     message: clock.source === 'recorded-time'
       ? `Clock: validated recorded Time (${clock.field!.units}); origin at original record ${clock.originIndex} (${clock.originSeconds} s); trusted extent ${clock.trustedStartMs} to ${clock.trustedEndMs} ms.`
       : `Clock: whole-source header fallback (${clock.reason}); trusted extent ${clock.trustedStartMs} to ${clock.trustedEndMs} ms.`,
