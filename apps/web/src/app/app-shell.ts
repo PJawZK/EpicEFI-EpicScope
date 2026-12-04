@@ -890,6 +890,7 @@ export function mountAppShell(root: HTMLElement): void {
         persisted.workspace,
       );
       await restoreWorkspaceSnapshot(merged);
+      if (activeWorkspaceSource !== source) return false;
 
       if (activeIniBinding && !reusableWorkspacePersistenceSuspended) {
         try {
@@ -904,7 +905,9 @@ export function mountAppShell(root: HTMLElement): void {
       }
 
       setPersistenceStatus(
-        `Restored log-specific navigation for ${source.displayName} · reusable layout/channels preserved.`,
+        persisted.timePolicyFingerprint !== source.timePolicyFingerprint
+          ? `Backed up and reset saved time scopes for ${source.displayName} after a clock change.`
+          : `Restored log-specific navigation for ${source.displayName} · reusable layout/channels preserved.`,
       );
       forgetWorkspaceButton.disabled = false;
       return true;
@@ -2042,7 +2045,7 @@ export function mountAppShell(root: HTMLElement): void {
         );
         let persistedPriorities: string[] = [];
         try {
-          const persistedForPriority = workspaceStorage.load(indexed.summary.source);
+          const persistedForPriority = workspaceStorage.load(indexed.summary.source, { channelPrioritiesOnly: true });
           if (persistedForPriority) {
             persistedPriorities = prioritizedWorkspaceSourceChannelIds(
               persistedForPriority.workspace,

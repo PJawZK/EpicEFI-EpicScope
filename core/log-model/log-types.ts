@@ -80,6 +80,7 @@ export interface LogSourceIdentity {
   readonly displayName: string;
   readonly format: string;
   readonly sizeBytes: number;
+  readonly timePolicyFingerprint?: string;
 }
 
 export type ChannelValueType = 'integer' | 'number' | 'bitfield';
