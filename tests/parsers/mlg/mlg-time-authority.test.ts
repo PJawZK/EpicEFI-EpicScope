@@ -1,4 +1,5 @@
 import {describe,it,expect} from 'vitest';
+import { projectMlgTimeDiagnostics } from '../../../core/parsers/mlg/mlg-time-diagnostics';
 import { createScalarHeaderFixture } from '../../logs/mlg-fixture-builder';
 import {resolveMlgTimeCandidate} from '../../../core/parsers/mlg/mlg-time-authority';
 import {classifyMlgRetryDiagnostics} from '../../../core/parsers/mlg/mlg-records';
@@ -92,4 +93,26 @@ it.each([false, true])('captures raw Time with no extra source reads, partial ta
     originIndex: 1, source: 'recorded-time', recordedValues: Float64Array.from(values),
     timeEligible: Uint8Array.of(0, 1, 1, 1), timeMs: Float64Array.of(997000, 0, 0, 1000),
   }});
+});
+
+it('anchors CRC evidence on trusted Time and keeps inactive header observations out of the selected clock', () => {
+  const x = input([1, 999999, NaN, 2], [1, 0, 0, 1]);
+  x.index.headerTimeMs.set([0, 10, 5, 20]);
+  const diagnostics = projectMlgTimeDiagnostics(x.index, [
+    {code: 'mlg-crc-mismatch', severity: 'warning', recoverable: true, offset: 113, message: 'Bad checksum'},
+    {code: 'mlg-crc-retry-recovered', severity: 'info', recoverable: true, offset: 120, message: 'Retry'},
+  ], 2, candidate(x));
+  expect(diagnostics).toEqual(expect.arrayContaining([
+    expect.objectContaining({code: 'mlg-crc-mismatch', timeMs: 1000, sourceIntegrity: expect.objectContaining({
+      breaksContinuity: true, evidence: expect.objectContaining({fromRecordIndex: 0, toRecordIndex: 3, relatedCrcRecords: [1]}),
+    })}),
+    expect.objectContaining({code: 'mlg-crc-retry-recovered', timeMs: 1000, sourceIntegrity: expect.objectContaining({
+      breaksContinuity: false, evidence: expect.objectContaining({relatedCrcRecords: [2]}),
+    })}),
+    expect.objectContaining({code: 'mlg-time-authority', message: expect.stringContaining('origin at original record 0')}),
+  ]));
+  const inactive = diagnostics.find(d => d.code === 'mlg-inactive-header-regression');
+  expect(inactive?.message).toContain('original records 1 → 2');
+  expect(inactive?.sourceIntegrity).toBeUndefined();
+  expect(inactive?.timeMs).toBeUndefined();
 });
