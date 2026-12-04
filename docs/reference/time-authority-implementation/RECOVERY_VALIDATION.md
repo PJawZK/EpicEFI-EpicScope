@@ -22,6 +22,34 @@ The production synthetic replay uses [the recorded-Time fixture](../../../tests/
 
 All eight production replays passed. The three November 1 parts reconstructed a 655,524,361-byte MLG with SHA-256 `4282efddcd4386e5abc94002caa198aba02c76824ce6e71343d79db524867481`, matching the audit. Both modes reported 93,759 records, 240 recovered CRC records, 3 unrecovered CRC records, and a recorded-Time extent of 0–1,449,581.0546875 ms. The offline integrity audit confirmed those record and CRC counts. Matching original INI/MSQ files are still needed to verify original tune-dependent workflows. Manual UI acceptance remains pending.
 
+## Coverage audit
+
+The original local gate reported 1,246 unit tests, 1,771 Chromium checks, and eight production replays. The original Stage 3–7 test sources are unavailable. The reconstructed gate counts describe this branch's execution. The coverage below compares behavior against the [canonical design](../../MLG_CANONICAL_TIME_AUTHORITY_DESIGN.md#required-implementation-validation).
+
+| Design area | Verified evidence | Remaining coverage |
+| --- | --- | --- |
+| Clock admission and wire identity | Fixed and general framing, CRC-gated origins, missing/reset/constant/invalid and ambiguous clocks, F32 quantization, integer scaling and unsafe I64, raw ticks, marker offsets and partial tail. The supported format uses F32 and signed I64 rather than F64. | Unsupported types remain parser errors. |
+| Eligibility, ties and temporal continuity | Original-index lookup and range membership, eligible duplicate ties, anchored interpolation, recovered/unrecovered gap behavior, raw/dense continuity, and three-original range membership oracle. | Review raw/dense transitions and hover on original recordings during manual acceptance. |
+| Analysis and measurement integrity | Full-source sample-only RPM aggregates, original Time/RPM/MAP arrays and validity, tune-free Idle discovery and 100 ms RPM lookup comparisons. The existing synthetic suite covers VE proposal, delay and qualification, Idle, Boost, AFR, Ignition and other temporal consumers. | **Deferred** historical INI-dependent numerical validation. Original tune-dependent VE proposals, role binding and comparable analyzer outcomes require the matching INI/MSQ. |
+| Atomic publication and source lifetime | Both production import modes, no-trusted-time rejection, stale fallback, accepted-source replacement, workspace backup/reset, retained manual edits and synthetic INI lifecycle. | Inspect migration feedback, manual edit retention and replacement on the real UI. No substitute INI was used for historical validation. |
+| Diagnostics and export | Clock choice/reason/origin, inactive header observations, trusted CRC anchors, physical tail metadata, and immutable structured diagnostics export. | Manually inspect selected-clock anchors and the exported ZIP on an original. |
+| Import and responsiveness | Production selection-to-Ready timings, actual import read count/bytes on each original, browser large-record fixture and bounded query tests. | Production timing is observational. Dedicated worker-copy peak and main-thread responsiveness benchmarks remain unverified. |
+
+### Original recordings without INIs
+
+The [tune-free numerical evidence](RECOVERY_TUNE_FREE_NUMERICS.json) was produced by `node scripts/audit/mlg-time-recovery.mjs <CHDL.mlg> <Oct25.mlg> <Nov01.mlg>`. The original-index oracle checks both clocks against three inclusive windows. Changing the clock can move a measurement into or out of a numeric window while leaving the source sample untouched. Sample-only RPM aggregates, including invalid counts, are identical at unchanged original indices. CRC-excluded measurements have no selected recorded-Time coordinate, so time-scoped invalid counts omit those unplaced observations. The physical CRC counts remain in Parser Diagnostics.
+
+Idle discovery uses the design's raw RPM threshold of 1,200 RPM, 8 s minimum duration and 250 ms maximum gap. Candidate counts change from 8 to 12 for CHDL, 32 to 58 for Oct 25, and 3 to 2 for Nov 01. The 100 ms lookup records only whether an eligible prior RPM bracket exists. These measurements exercise the temporal queries using the original logs and raw RPM. Historical calibration and VE proposal parity remain deferred. The full parser read trace totals match with and without activated recorded Time on all three files.
+
+## Manual UI acceptance
+
+Use the recovery preview with the three private MLGs supplied locally. Compare the preview SHA on the draft PR with the recovery branch tip.
+
+1. Open each original in Logger and verify the recorded-Time label, origin and extent in Parser Diagnostics. Check the original record and CRC counts above and confirm Oct 25 still shows the incomplete-tail notice.
+2. Zoom from overview into raw and dense traces. Confirm CHDL and Oct 25 header regressions stay in inactive diagnostics, recovered CRC attempts leave valid continuity, and unrecovered CRC intervals use trusted-neighbor anchors. Check hover, duplicate-time selection, timeline playback and viewport transitions.
+3. Exercise A/B, saved ranges and reload. Confirm legacy scopes are backed up and reset when the clock changes. Confirm layouts and channel selections survive. Verify source replacement and unload clear stale results without discarding tune or manual edits.
+4. Export Diagnostics and verify the clock policy, trusted CRC anchors and Oct 25 tail details. Note any correctness or responsiveness issue before accepting the branch.
+
 ## Final automated gate
 
 Typecheck and production build passed. Vitest passed 1,221 tests across 164 files. Chromium passed 1759 checks across staged worker and forced fallback, including stale fallback completion, saved-scope publication, and the 320,005-record fixture. The build retained its bundle-size advisory.

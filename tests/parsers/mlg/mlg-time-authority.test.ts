@@ -1,4 +1,5 @@
 import {describe,it,expect} from 'vitest';
+import { recordedTimeMlg } from '../../fixtures/recorded-time-mlg';
 import { projectMlgTimeDiagnostics, projectMlgTimeMarkers } from '../../../core/parsers/mlg/mlg-time-diagnostics';
 import { createScalarHeaderFixture } from '../../logs/mlg-fixture-builder';
 import {resolveMlgTimeCandidate} from '../../../core/parsers/mlg/mlg-time-authority';
@@ -123,4 +124,36 @@ it('puts a marker block on a trusted neighbor and preserves its observed header 
   expect(projectMlgTimeMarkers([marker], x.index, candidate(x))).toEqual([{
     sourceOffset: 105, timeMs: 1000, label: 'Original marker', headerTimeMs: 3, timeAnchor: 'trusted-neighbors',
   }]);
+});
+
+it.each([false, true])('admits scaled signed 64-bit Time only when raw precision is safe (unsafe=%s)', async unsafe => {
+  const header = createScalarHeaderFixture({version: 2, type: 6, name: 'Time', units: 'ms', scale: .5, transform: 2});
+  const raw = unsafe ? [2n, 9007199254740993n] : [2n, 22n];
+  const stride = 13;
+  const bytes = new Uint8Array(header.length + raw.length * stride);
+  bytes.set(header);
+  const view = new DataView(bytes.buffer);
+  for (const [i, value] of raw.entries()) {
+    const at = header.length + i * stride;
+    bytes.set([0, i, 0, i * 10], at);
+    view.setBigInt64(at + 4, value);
+    bytes[at + 12] = bytes.subarray(at + 4, at + 12).reduce((sum, byte) => sum + byte, 0) & 255;
+  }
+  const parsed = await parseMlg(new MemoryByteSource(bytes),
+    {id: 'i64', displayName: 'i64.mlg', format: 'MLG', sizeBytes: bytes.length}, {activateTimeAuthority: true});
+  const diagnostic = parsed.summary.diagnostics.find(d => d.code === 'mlg-time-authority');
+  expect(diagnostic?.timeAuthority).toMatchObject(unsafe
+    ? {source: 'header-clock', reason: 'invalid-trusted-time'}
+    : {source: 'recorded-time', originSeconds: .002, trustedEndMs: 10});
+  expect(parsed.recordIndex.timeMs[1]).toBeCloseTo(unsafe ? .1 : 10, 9);
+  expect([...parsed.recordIndex.crcValid]).toEqual([1, 1]);
+});
+
+it('preserves F32 quantization ties at large uptime without inventing time increments', async () => {
+  const bytes = recordedTimeMlg(3, i => 2 ** 24 + i);
+  const parsed = await parseMlg(new MemoryByteSource(bytes),
+    {id: 'quantized', displayName: 'quantized.mlg', format: 'MLG', sizeBytes: bytes.length}, {activateTimeAuthority: true});
+  expect([...parsed.recordIndex.timeMs]).toEqual([0, 0, 2000]);
+  const raw = await parsed.channelData.readChannelRange('mlg:0', 0, 3);
+  expect([...raw.values]).toEqual([2 ** 24, 2 ** 24, 2 ** 24 + 2]);
 });
