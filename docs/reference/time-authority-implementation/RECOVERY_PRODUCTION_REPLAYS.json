@@ -103,5 +103,40 @@
     "activeRegressions": 0,
     "importMessages": [],
     "loaded": "SyntheticRecordedTime.mlg"
+  },
+  {
+    "mode": "staged",
+    "name": "Nov01",
+    "readyMs": 8137,
+    "status": "Ready · 3 unrecovered CRC records",
+    "parser": "MLG v2 · 93,759 records · CRC checked · 3 unrecovered CRC records · local only · recorded Time clock",
+    "records": 93759,
+    "recovered": 240,
+    "unrecovered": 3,
+    "tail": false,
+    "clock": "Clock: validated recorded Time (s); origin at original record 0 (0 s); trusted extent 0 to 1449581.0546875 ms.",
+    "inactiveRegressions": 0,
+    "activeRegressions": 0,
+    "importMessages": [
+      "indexed",
+      "validated"
+    ],
+    "loaded": "Nov01.mlg"
+  },
+  {
+    "mode": "fallback",
+    "name": "Nov01",
+    "readyMs": 2708,
+    "status": "Ready · 3 unrecovered CRC records",
+    "parser": "MLG v2 · 93,759 records · CRC checked · 3 unrecovered CRC records · local only · recorded Time clock",
+    "records": 93759,
+    "recovered": 240,
+    "unrecovered": 3,
+    "tail": false,
+    "clock": "Clock: validated recorded Time (s); origin at original record 0 (0 s); trusted extent 0 to 1449581.0546875 ms.",
+    "inactiveRegressions": 0,
+    "activeRegressions": 0,
+    "importMessages": [],
+    "loaded": "Nov01.mlg"
   }
 ]

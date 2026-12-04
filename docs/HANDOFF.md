@@ -10,7 +10,7 @@ Documentation-only maintenance must not alter application source, package depend
 
 ## Canonical time-authority recovery
 
-The [recovery validation record](reference/time-authority-implementation/RECOVERY_VALIDATION.md) documents the reconstructed Stages 3–7 and the checks run on the separate recovery branch. The November 1 replays and manual acceptance remain pending.
+The [recovery validation record](reference/time-authority-implementation/RECOVERY_VALIDATION.md) documents the reconstructed Stages 3–7 and the checks run on the separate recovery branch. All eight production import replays passed. Original tune-dependent checks and manual UI acceptance remain pending.
 
 ## Historical Stage 2 time-authority checkpoint — 2026-11-12
 

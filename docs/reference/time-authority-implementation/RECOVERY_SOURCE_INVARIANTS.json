@@ -48,5 +48,30 @@
       "counters",
       "crcValid"
     ]
+  },
+  {
+    "name": "Nov01",
+    "records": 93759,
+    "clock": "recorded-time",
+    "originIndex": 0,
+    "originSeconds": 0,
+    "trustedDuplicates": 15597,
+    "extent": {
+      "startMs": 0,
+      "endMs": 1449581.0546875,
+      "durationMs": 1449581.0546875
+    },
+    "testedChannels": [
+      "MAP",
+      "RPM",
+      "Time"
+    ],
+    "comparedSourceArrays": [
+      "offsets",
+      "headerTimeMs",
+      "rawTimestampTicks",
+      "counters",
+      "crcValid"
+    ]
   }
 ]

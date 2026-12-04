@@ -13,7 +13,7 @@ The outer ZIP members were streamed in numerical order into each original ZIP. Z
 
 The complete Oct 25 file includes the incomplete record at byte 1,102,854,995. The parser reported 1,197 present bytes out of 6,929 expected. Counts above were independently checked with `scripts/audit/mlg-integrity.mjs`.
 
-The November 1 archive requires `EpicScope_Nov01_01_of_03.zip`. Parts 02 and 03 were supplied. The November hash and both replay modes remain pending. The matching original INI/MSQ files are also absent.
+Only parts 02 and 03 of the November 1 archive were available during baseline testing. The later [recovery validation](RECOVERY_VALIDATION.md) records November’s verified hash and both activated playback modes. The matching original INI/MSQ files remain unavailable.
 
 The binary browser fixture was regenerated from the [320,005-record recipe](../../../tests/web/mlg-integrity.browser.mjs), including its four-byte incomplete tail. Its SHA-256 is `ae9074592ee48cc6836bdbd3e2ddecf031970dc92ae0bf7477cebfc5f6c43fdd`. The automated gate separately exercises the 320,005-observation [recorded-Time candidate](../../../tests/parsers/mlg/mlg-time-authority.test.ts). Both scenarios retain every complete source record.
 

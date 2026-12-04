@@ -14,16 +14,16 @@ The recorded-clock path retains original source order and uses one normalization
 
 ## Original recording and production evidence
 
-The [source invariants](RECOVERY_SOURCE_INVARIANTS.json) compare complete offset, header-time, raw-tick, counter and CRC validity arrays before and after activation on CHDL and Oct 25. Decoded Time, RPM and MAP ranges and their validity arrays also match. Eligible adjacent duplicate counts are 13,078 and 28,887 respectively. Both selected extents match the research audit.
+The [source invariants](RECOVERY_SOURCE_INVARIANTS.json) compare complete offset, header-time, raw-tick, counter and CRC validity arrays before and after activation on CHDL, Oct 25, and Nov 01. Decoded Time, RPM and MAP ranges and their validity arrays also match. Eligible adjacent duplicate counts are 13,078, 28,887, and 15,597 respectively. All three selected extents match the research audit.
 
 The [production-bundle replay results](RECOVERY_PRODUCTION_REPLAYS.json) cover staged worker and forced fallback. Each fresh Chromium context loads the built app through Vite Preview and uses its normal MLG file input. The replay asserts the loaded recording, validated Ready status, record and CRC counts, tail notice, selected-clock provenance, inactive header regressions, and absence of browser exceptions. Staged cases observe the real worker’s indexed/validated messages. The timings are single-run file-selection-to-Ready observations in the cloud environment.
 
 The production synthetic replay uses [the recorded-Time fixture](../../../tests/fixtures/recorded-time-mlg.ts) with 320,005 complete records, duplicate decoded Time, one CRC-excluded outlier and a retained four-byte physical tail. Its SHA-256 is `79963e10afeddfdb47cb6f90fb2e71384049aca978e6d74c603d74135213f2ad`.
 
-November 1 worker and fallback replays require `EpicScope_Nov01_01_of_03.zip`. Only parts 02 and 03 were supplied. Matching original INI/MSQ files are still needed to verify original tune-dependent workflows. Manual UI acceptance remains pending.
+All eight production replays passed. The three November 1 parts reconstructed a 655,524,361-byte MLG with SHA-256 `4282efddcd4386e5abc94002caa198aba02c76824ce6e71343d79db524867481`, matching the audit. Both modes reported 93,759 records, 240 recovered CRC records, 3 unrecovered CRC records, and a recorded-Time extent of 0–1,449,581.0546875 ms. The offline integrity audit confirmed those record and CRC counts. Matching original INI/MSQ files are still needed to verify original tune-dependent workflows. Manual UI acceptance remains pending.
 
 ## Final automated gate
 
 Typecheck and production build passed. Vitest passed 1,221 tests across 164 files. Chromium passed 1759 checks across staged worker and forced fallback, including stale fallback completion, saved-scope publication, and the 320,005-record fixture. The build retained its bundle-size advisory.
 
-The gate ran on the recovery branch with Node 24.22.3 and Chromium 156. The production replay and source-invariant results cover the two complete original inputs available here.
+The gate ran on the recovery branch with Node 24.22.3 and Chromium 156. The production replay and source-invariant results cover all three original inputs. The November replays used the same production build as the other six replays.
