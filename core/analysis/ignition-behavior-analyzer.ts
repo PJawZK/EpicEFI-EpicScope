@@ -205,7 +205,7 @@ export function analyzeIgnitionBehavior(inputs: {
       const previousIndex = position > 0 ? indices[position - 1] : undefined;
       const previous = previousIndex === undefined ? undefined : sample(inputs.retardOrCorrection, previousIndex);
       const gapBreak = current && previous
-        ? current.timeMs <= previous.timeMs || current.timeMs - previous.timeMs > maxTransitionGapMs
+        ? current.timeMs < previous.timeMs || current.timeMs - previous.timeMs > maxTransitionGapMs
         : false;
       const active = current !== undefined && !gapBreak && Math.abs(current.value) > correctionThreshold;
 
