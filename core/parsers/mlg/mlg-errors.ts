@@ -8,7 +8,8 @@ export type MlgFormatErrorCode =
   | 'unsupported-block-type'
   | 'invalid-bit-field'
   | 'record-length-mismatch'
-  | 'short-read';
+  | 'short-read'
+  | 'no-trusted-time';
 
 export class MlgFormatError extends Error {
   public readonly code: MlgFormatErrorCode;
@@ -31,6 +32,6 @@ export function isMlgFormatErrorCode(value: unknown): value is MlgFormatErrorCod
   return typeof value === 'string' && [
     'truncated-header', 'invalid-magic', 'unsupported-version', 'invalid-header-offset',
     'descriptor-range-out-of-bounds', 'unsupported-field-type', 'unsupported-block-type',
-    'invalid-bit-field', 'record-length-mismatch', 'short-read',
+    'invalid-bit-field', 'record-length-mismatch', 'short-read', 'no-trusted-time',
   ].includes(value);
 }

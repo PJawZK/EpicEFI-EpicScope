@@ -20,6 +20,7 @@ export const MAX_WEB_WORKSPACE_ARTIFACT_LENGTH = 2_000_000;
 export interface PersistedWebWorkspacePayload {
   readonly sourceId: string;
   readonly sourceDisplayName: string;
+  readonly timePolicyFingerprint?: string;
   readonly workspace: WebWorkspaceState;
 }
 
@@ -218,6 +219,8 @@ const isPersistedPayload = (value: unknown): value is PersistedWebWorkspacePaylo
     && payload.sourceId.length <= 1_024
     && typeof payload.sourceDisplayName === 'string'
     && payload.sourceDisplayName.length <= 1_024
+    && (payload.timePolicyFingerprint === undefined
+      || (typeof payload.timePolicyFingerprint === 'string' && payload.timePolicyFingerprint.length <= 8_192))
     && isWebWorkspaceState(payload.workspace)
   );
 };
@@ -232,6 +235,7 @@ export function serializeWebWorkspace(
     {
       sourceId: source.id,
       sourceDisplayName: source.displayName,
+      ...(source.timePolicyFingerprint === undefined ? {} : { timePolicyFingerprint: source.timePolicyFingerprint }),
       workspace,
     } satisfies PersistedWebWorkspacePayload,
   );

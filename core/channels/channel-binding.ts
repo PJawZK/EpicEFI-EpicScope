@@ -1,3 +1,4 @@
+import { sliceTimeAxis } from '../log-model/time-query-index';
 import type {
   ChannelDefinition,
   NumericChannelBatchResult,
@@ -473,7 +474,7 @@ export class BoundNumericChannelDataSource implements NumericChannelDataSource {
     const end = startSampleIndex + sampleCount;
     return {
       startSampleIndex,
-      timeMs: full.timeMs.slice(startSampleIndex, end),
+      timeMs: sliceTimeAxis(full.timeMs, startSampleIndex, end),
       values: full.values.slice(startSampleIndex, end),
       validity: full.validity.slice(startSampleIndex, end),
     };

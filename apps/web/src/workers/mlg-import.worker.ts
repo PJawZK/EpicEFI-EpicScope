@@ -1,3 +1,5 @@
+import { createMlgTimeCapture } from '../../../../core/parsers/mlg/mlg-time-capture';
+import { resolveMlgTimeCandidate } from '../../../../core/parsers/mlg/mlg-time-authority';
 import { getTimeQueryIndex } from '../../../../core/log-model/time-query-index';
 import { MlgFormatError } from '../../../../core/parsers/mlg/mlg-errors';
 import type { LogTimeRange, ParserDiagnostic } from '../../../../core/log-model/log-types';
@@ -467,6 +469,7 @@ scope.onmessage = (event): void => {
         m2: 0,
       })) : [];
 
+      const timeCapture = createMlgTimeCapture(headerResult.fields);
       const scanStart = now();
       const scanResult = await scanMlgRecords(
         source,
@@ -474,8 +477,10 @@ scope.onmessage = (event): void => {
         {
           validateCrc: false,
           incompleteTail: 'retain-complete-records',
+          ...timeCapture.options,
           ...(capturedPriority.length > 0 ? {
             onFixedRecordChunk: (bytes, firstRecordIndex, recordCount, fixedBlockLength) => {
+              timeCapture.options.onFixedRecordChunk?.(bytes, firstRecordIndex, recordCount, fixedBlockLength);
               const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
               for (let localIndex = 0; localIndex < recordCount; localIndex += 1) {
                 const recordStart = localIndex * fixedBlockLength + BLOCK_HEADER_LENGTH;
@@ -660,10 +665,16 @@ scope.onmessage = (event): void => {
         headerResult.header.recordLength,
       );
 
+      const timeResolution = resolveMlgTimeCandidate({
+        sourceId: importRequest.sourceIdentity.id, validationRevision: 1, crcValidated: true,
+        index: { ...scanResult.records, crcValid: validation.crcValid }, fields: headerResult.fields,
+        recordedValues: timeCapture.finish(scanResult.records.offsets.length),
+      });
       scope.postMessage({
         type: 'validated',
         payload: {
           crcValid: validation.crcValid,
+          timeResolution,
           diagnostics: classified.diagnostics,
           performance: validation.performance,
           validationMode,

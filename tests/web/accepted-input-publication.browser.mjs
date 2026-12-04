@@ -105,9 +105,14 @@ export async function runAcceptedInputPublicationChecks({ msqSource, iniSource, 
   const beforeLogVe = veSelect();
   const bytes = Uint8Array.from(atob(mlgBase64), (char) => char.charCodeAt(0));
   const prefix = 'epicscope.web-workspace.v1:';
-  const savedKey = Object.keys(localStorage).find((key) => key.startsWith(prefix));
-  assert(savedKey, 'Expected a persisted baseline log workspace');
-  const saved = JSON.parse(localStorage.getItem(savedKey));
+  const loadedName = document.querySelector('.loaded-log strong').textContent;
+  const saved = Object.keys(localStorage).filter(key => key.startsWith(prefix)).map(key => ({
+    key, artifact: JSON.parse(localStorage.getItem(key)),
+  })).find(({key, artifact}) =>
+    artifact.payload.sourceDisplayName === loadedName
+    && key === prefix + encodeURIComponent(artifact.payload.sourceId)
+  )?.artifact;
+  assert(saved, 'Expected a persisted workspace for the currently loaded recording');
   const sourceId = `file:publication-replacement.mlg:${bytes.length}:123`;
   saved.payload.sourceId = sourceId;
   saved.payload.sourceDisplayName = 'publication-replacement.mlg';

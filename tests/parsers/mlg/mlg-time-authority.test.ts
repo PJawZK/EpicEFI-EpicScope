@@ -1,4 +1,7 @@
 import {describe,it,expect} from 'vitest';
+import { recordedTimeMlg } from '../../fixtures/recorded-time-mlg';
+import { projectMlgTimeDiagnostics, projectMlgTimeMarkers } from '../../../core/parsers/mlg/mlg-time-diagnostics';
+import { createScalarHeaderFixture } from '../../logs/mlg-fixture-builder';
 import {resolveMlgTimeCandidate} from '../../../core/parsers/mlg/mlg-time-authority';
 import {classifyMlgRetryDiagnostics} from '../../../core/parsers/mlg/mlg-records';
 import type {MlgScalarFieldDescriptor} from '../../../core/parsers/mlg/mlg-format';
@@ -58,4 +61,99 @@ describe('inactive MLG time admission foundation',()=>{
   const n=320005,values=Array.from({length:n},(_,i)=>Math.floor(i/2)*.01),x=input(values),c=candidate(x);
   expect(c.source).toBe('recorded-time');expect(c.timeMs.length).toBe(n);expect(c.timeMs[1]).toBe(0);expect(c.timeMs[n-1]).toBeCloseTo(1600020);expect(x.index.headerTimeMs[n-1]).toBe((n-1)*10);
  });
+});
+
+it.each([false, true])('captures raw Time with no extra source reads, partial tail=%s', async partialTail => {
+  const header = createScalarHeaderFixture({version: 2, type: 7, name: 'Time', units: 's'});
+  const values = [999, 2, 2, 3];
+  const bytes = new Uint8Array(header.length + values.length * 9 + (partialTail ? 4 : 0));
+  const view = new DataView(bytes.buffer);
+  bytes.set(header);
+  for (const [i, value] of values.entries()) {
+    const at = header.length + i * 9;
+    bytes.set([0, i, 0, i * 10], at);
+    view.setFloat32(at + 4, value);
+    bytes[at + 8] = (bytes.subarray(at + 4, at + 8).reduce((a, b) => a + b) + (i === 0 ? 1 : 0)) & 255;
+  }
+  const memory = new MemoryByteSource(bytes);
+  const identity = {id: 'framing', displayName: 'framing.mlg', format: 'MLG', sizeBytes: bytes.length};
+  async function parse(prepareTimeAuthority: boolean) {
+    const reads: [number, number][] = [];
+    const result = await parseMlg({size: bytes.length, read(offset, length) {
+      reads.push([offset, length]);
+      return memory.read(offset, length);
+    }}, identity, {incompleteTail: 'retain-complete-records', prepareTimeAuthority});
+    return {result, reads};
+  }
+  const baseline = await parse(false);
+  const prepared = await parse(true);
+  expect(prepared.reads).toEqual(baseline.reads);
+  expect(prepared.result.performance.scanMode).toBe(partialTail ? 'general' : 'fixed');
+  expect(prepared.result.recordIndex).toEqual(baseline.result.recordIndex);
+  expect(prepared.result.timeResolution).toMatchObject({status: 'candidate', candidate: {
+    originIndex: 1, source: 'recorded-time', recordedValues: Float64Array.from(values),
+    timeEligible: Uint8Array.of(0, 1, 1, 1), timeMs: Float64Array.of(997000, 0, 0, 1000),
+  }});
+});
+
+it('anchors CRC evidence on trusted Time and keeps inactive header observations out of the selected clock', () => {
+  const x = input([1, 999999, NaN, 2], [1, 0, 0, 1]);
+  x.index.headerTimeMs.set([0, 10, 5, 20]);
+  const diagnostics = projectMlgTimeDiagnostics(x.index, [
+    {code: 'mlg-crc-mismatch', severity: 'warning', recoverable: true, offset: 113, message: 'Bad checksum'},
+    {code: 'mlg-crc-retry-recovered', severity: 'info', recoverable: true, offset: 120, message: 'Retry'},
+  ], 2, candidate(x));
+  expect(diagnostics).toEqual(expect.arrayContaining([
+    expect.objectContaining({code: 'mlg-crc-mismatch', timeMs: 1000, sourceIntegrity: expect.objectContaining({
+      breaksContinuity: true, evidence: expect.objectContaining({fromRecordIndex: 0, toRecordIndex: 3, relatedCrcRecords: [1]}),
+    })}),
+    expect.objectContaining({code: 'mlg-crc-retry-recovered', timeMs: 1000, sourceIntegrity: expect.objectContaining({
+      breaksContinuity: false, evidence: expect.objectContaining({relatedCrcRecords: [2]}),
+    })}),
+    expect.objectContaining({code: 'mlg-time-authority', message: expect.stringContaining('origin at original record 0')}),
+  ]));
+  const inactive = diagnostics.find(d => d.code === 'mlg-inactive-header-regression');
+  expect(inactive?.message).toContain('original records 1 → 2');
+  expect(inactive?.sourceIntegrity).toBeUndefined();
+  expect(inactive?.timeMs).toBeUndefined();
+});
+
+it('puts a marker block on a trusted neighbor and preserves its observed header time', () => {
+  const x = input([1, 999, 2], [1, 0, 1]);
+  const marker = {sourceOffset: 105, timeMs: 3, label: 'Original marker'};
+  expect(projectMlgTimeMarkers([marker], x.index, candidate(x))).toEqual([{
+    sourceOffset: 105, timeMs: 1000, label: 'Original marker', headerTimeMs: 3, timeAnchor: 'trusted-neighbors',
+  }]);
+});
+
+it.each([false, true])('admits scaled signed 64-bit Time only when raw precision is safe (unsafe=%s)', async unsafe => {
+  const header = createScalarHeaderFixture({version: 2, type: 6, name: 'Time', units: 'ms', scale: .5, transform: 2});
+  const raw = unsafe ? [2n, 9007199254740993n] : [2n, 22n];
+  const stride = 13;
+  const bytes = new Uint8Array(header.length + raw.length * stride);
+  bytes.set(header);
+  const view = new DataView(bytes.buffer);
+  for (const [i, value] of raw.entries()) {
+    const at = header.length + i * stride;
+    bytes.set([0, i, 0, i * 10], at);
+    view.setBigInt64(at + 4, value);
+    bytes[at + 12] = bytes.subarray(at + 4, at + 12).reduce((sum, byte) => sum + byte, 0) & 255;
+  }
+  const parsed = await parseMlg(new MemoryByteSource(bytes),
+    {id: 'i64', displayName: 'i64.mlg', format: 'MLG', sizeBytes: bytes.length}, {activateTimeAuthority: true});
+  const diagnostic = parsed.summary.diagnostics.find(d => d.code === 'mlg-time-authority');
+  expect(diagnostic?.timeAuthority).toMatchObject(unsafe
+    ? {source: 'header-clock', reason: 'invalid-trusted-time'}
+    : {source: 'recorded-time', originSeconds: .002, trustedEndMs: 10});
+  expect(parsed.recordIndex.timeMs[1]).toBeCloseTo(unsafe ? .1 : 10, 9);
+  expect([...parsed.recordIndex.crcValid]).toEqual([1, 1]);
+});
+
+it('preserves F32 quantization ties at large uptime without inventing time increments', async () => {
+  const bytes = recordedTimeMlg(3, i => 2 ** 24 + i);
+  const parsed = await parseMlg(new MemoryByteSource(bytes),
+    {id: 'quantized', displayName: 'quantized.mlg', format: 'MLG', sizeBytes: bytes.length}, {activateTimeAuthority: true});
+  expect([...parsed.recordIndex.timeMs]).toEqual([0, 0, 2000]);
+  const raw = await parsed.channelData.readChannelRange('mlg:0', 0, 3);
+  expect([...raw.values]).toEqual([2 ** 24, 2 ** 24, 2 ** 24 + 2]);
 });

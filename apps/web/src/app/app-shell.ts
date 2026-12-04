@@ -33,6 +33,7 @@ import {
   importMlgFileStaged,
   supportsStagedMlgWorker,
   type StagedMlgImportHandle,
+  type StagedValidatedMlgFile,
 } from '../adapters/mlg-staged-import';
 import { createLoggerPage } from '../pages/logger-page';
 import { createAnalyzerPage } from '../pages/analyzer-page';
@@ -890,6 +891,7 @@ export function mountAppShell(root: HTMLElement): void {
         persisted.workspace,
       );
       await restoreWorkspaceSnapshot(merged);
+      if (activeWorkspaceSource !== source) return false;
 
       if (activeIniBinding && !reusableWorkspacePersistenceSuspended) {
         try {
@@ -904,7 +906,9 @@ export function mountAppShell(root: HTMLElement): void {
       }
 
       setPersistenceStatus(
-        `Restored log-specific navigation for ${source.displayName} · reusable layout/channels preserved.`,
+        persisted.timePolicyFingerprint !== source.timePolicyFingerprint
+          ? `Backed up and reset saved time scopes for ${source.displayName} after a clock change.`
+          : `Restored log-specific navigation for ${source.displayName} · reusable layout/channels preserved.`,
       );
       forgetWorkspaceButton.disabled = false;
       return true;
@@ -1809,12 +1813,14 @@ export function mountAppShell(root: HTMLElement): void {
     version: number,
     recordCount: number,
     diagnostics: ImportedLogSummary['diagnostics'],
+    recordedTime: boolean,
   ): void => {
     const unrecoveredCrcCount = diagnostics.filter(d => d.code === 'mlg-crc-mismatch').length;
     const crcStatus = unrecoveredCrcCount > 0
       ? `CRC checked · ${unrecoveredCrcCount.toLocaleString()} unrecovered CRC record${unrecoveredCrcCount === 1 ? '' : 's'}`
       : 'CRC validated';
     const tailStatus = mlgTailStatus(diagnostics);
+    const clockStatus = recordedTime ? ' · recorded Time clock' : ' · header clock fallback';
     setSourceLoadState(
       openButton,
       hasWarningOrError(diagnostics) ? 'issue' : 'success',
@@ -1823,14 +1829,18 @@ export function mountAppShell(root: HTMLElement): void {
     appStatus.textContent = (unrecoveredCrcCount > 0
       ? `Ready · ${unrecoveredCrcCount.toLocaleString()} unrecovered CRC record${unrecoveredCrcCount === 1 ? '' : 's'}`
       : 'Ready') + tailStatus;
-    parserStatus.textContent = `MLG v${version} · ${recordCount.toLocaleString()} records · ${crcStatus} · local only${tailStatus}`;
+    parserStatus.textContent = `MLG v${version} · ${recordCount.toLocaleString()} records · ${crcStatus} · local only${tailStatus}${clockStatus}`;
   };
 
-  const recordFullLoad = (
+  const recordFullLoad = async (
     file: File,
     parsed: Awaited<ReturnType<typeof importMlgFile>>,
-  ): void => {
+    operation: Operation | undefined,
+    staged?: StagedValidatedMlgFile,
+  ): Promise<void> => {
     const now = (): number => globalThis.performance?.now() ?? Date.now();
+    modeChip.dataset.loggerSource = 'recorded';
+    if (operation) sourceLoadOperations.set(parsed.summary.source, operation.id);
     currentRawLog = {
       summary: parsed.summary,
       recordCount: parsed.recordIndex.offsets.length,
@@ -1853,7 +1863,7 @@ export function mountAppShell(root: HTMLElement): void {
 
     performanceDiagnostics.recordLoad({
       fileName: parsed.summary.source.displayName,
-      importMode: 'main-thread-full',
+      importMode: staged ? 'worker-staged' : 'main-thread-full',
       scanMode: parsed.performance.scanMode,
       fileSizeBytes: parsed.summary.source.sizeBytes ?? file.size,
       recordCount: parsed.recordIndex.offsets.length,
@@ -1888,34 +1898,52 @@ export function mountAppShell(root: HTMLElement): void {
       cacheHitBytes: parsed.sourceStats.cacheHitBytes,
       cacheBytes: parsed.sourceStats.cacheBytes,
       cachePageCount: parsed.sourceStats.cachePageCount,
+      ...(staged ? {workerSourceRuntime: staged.finalized.sourceRuntime} : {}),
     });
 
-    void loadPersistedWorkspace(parsed.summary.source).then(async (restored) => {
+    try {
+      const restored = await loadPersistedWorkspace(parsed.summary.source);
+      if (activeSourceLoad !== operation || currentRawLog?.channelData !== parsed.channelData) return;
       if (!restored) await loggerPage.restoreActiveWorkspace();
-      if (currentRawLog?.channelData !== parsed.channelData) return;
-      publishAnalysisInputs();
+      if (activeSourceLoad !== operation || currentRawLog?.channelData !== parsed.channelData) return;
       resetWorkspaceHistory();
       scheduleWorkspaceSave();
-    }).catch((error: unknown) => {
-      if (currentRawLog?.channelData !== parsed.channelData) return;
-      publishAnalysisInputs();
+    } catch (error) {
+      if (activeSourceLoad !== operation || currentRawLog?.channelData !== parsed.channelData) return;
       setPersistenceStatus(error instanceof Error ? `Log loaded, but workspace restore failed: ${error.message}` : 'Log loaded, but workspace restore failed.');
-    });
+    }
 
+    publishAnalysisInputs();
     loadedLog.textContent = parsed.summary.source.displayName;
     setValidatedMlgLoadStatus(
       parsed.summary.source.displayName,
       parsed.header.version,
       parsed.recordIndex.offsets.length,
       parsed.summary.diagnostics,
+      parsed.summary.source.timePolicyFingerprint !== undefined,
     );
-  };
-
-  const importOnMainThread = async (file: File, operation?: Operation): Promise<void> => {
-    const parsed = await importMlgFile(file);
-    if (operation) sourceLoadOperations.set(parsed.summary.source, operation.id);
-    recordFullLoad(file, parsed);
-    finishSourceLoad(operation, 'success');
+    if (staged) {
+      performanceDiagnostics.recordValidation({
+        fileName: parsed.summary.source.displayName,
+        fullyValidatedMs: staged.completedMs,
+        validationMs: staged.performance.totalMs,
+        validationReadMs: staged.performance.sourceReadMs,
+        validationChecksumCpuMs: staged.performance.checksumCpuMs,
+        validationDiagnosticCpuMs: staged.performance.diagnosticCpuMs,
+        validationChecksumBytes: staged.performance.checksumBytes,
+        validationMode: staged.validationMode,
+        ...(staged.sidecar ? {
+          sidecarStatus: staged.sidecar.performance.totalMs === 0 ? 'reused' as const : 'built' as const,
+          sidecarTotalMs: staged.sidecar.performance.totalMs,
+          sidecarTransposeMs: staged.sidecar.performance.transposeMs,
+          sidecarWriteMs: staged.sidecar.performance.writeMs,
+          sidecarBytesWritten: staged.sidecar.performance.bytesWritten,
+          sidecarStripeCount: staged.sidecar.manifest.stripes.length,
+          sidecarTargetStripeBytes: staged.sidecar.manifest.targetStripeBytes,
+          sidecarTotalBytes: staged.sidecar.manifest.totalBytes,
+        } : {}),
+      });
+    }
   };
 
   fileInput.addEventListener('change', (event) => {
@@ -1923,280 +1951,76 @@ export function mountAppShell(root: HTMLElement): void {
     fileInput.value = '';
     if (!file) return;
     if (activeSourceLoad) finishSourceLoad(activeSourceLoad, 'superseded');
-    const loadOperation = observability.beginOperation({ subsystem: 'source', component: 'log-import', name: 'source.load', origin: event.isTrusted ? 'user' : 'programmatic', metadata: { fileName: file.name, fileSizeBytes: file.size } });
-    activeSourceLoad = loadOperation;
-
-    modeChip.dataset.loggerSource = 'recorded';
     activeStagedImport?.cancel();
     activeStagedImport = undefined;
-    openButton.disabled = true;
+    const operation = observability.beginOperation({
+      subsystem: 'source', component: 'log-import', name: 'source.load', origin: event.isTrusted ? 'user' : 'programmatic',
+      metadata: { fileName: file.name, fileSizeBytes: file.size },
+    });
+    if (!operation) return;
+    activeSourceLoad = operation;
     setSourceLoadState(openButton, 'loading', `Loading ${file.name}`);
-    loadedLog.textContent = file.name;
+    openButton.disabled = false;
     appStatus.textContent = 'Indexing log…';
     parserStatus.textContent = 'LOG-MLG · reading local file';
 
-    if (!supportsStagedMlgWorker()) {
-      void importOnMainThread(file, loadOperation)
-        .catch((error: unknown) => {
-          const message = importErrorMessage(error);
-          currentRawLog = undefined;
-          finishSourceLoad(loadOperation, 'failure');
-          loggerPage.setImportError(message, loadOperation ? { operationId: loadOperation.id } : {});
-          publishAnalysisInputs();
-          activeWorkspaceSource = undefined;
-          workspacePersistenceBlocked = false;
-          forgetWorkspaceButton.disabled = true;
-          setPersistenceStatus('Open a log to enable per-log local restore.');
-          setSourceLoadState(openButton, 'issue', `Log import failed: ${message}`);
-          appStatus.textContent = 'Import failed';
-          parserStatus.textContent = 'LOG-MLG · parser error';
-        })
-        .finally(() => { openButton.disabled = false; });
-      return;
-    }
-
-    const priorityCapture = priorityCaptureSelectorsForWorkspace(captureWorkspaceState());
-    const staged = importMlgFileStaged(file, priorityCapture);
-    activeStagedImport = staged;
-
-    void staged.indexed
-      .then((indexed) => {
-        if (activeStagedImport !== staged) return;
-
-        if (loadOperation) sourceLoadOperations.set(indexed.summary.source, loadOperation.id);
-        const now = (): number => globalThis.performance?.now() ?? Date.now();
-        const pendingDiagnostic = {
-          code: 'mlg-crc-validation-pending',
-          severity: 'info' as const,
-          message: 'Record CRC validation is queued until the initial workspace channel restore completes.',
-          recoverable: true,
-        };
-        const reusableWorkspaceBeforeLog = captureWorkspaceState();
-        const rawSummary: ImportedLogSummary = {
-          ...indexed.summary,
-          diagnostics: [...indexed.summary.diagnostics, pendingDiagnostic],
-        };
-        currentRawLog = {
-          summary: rawSummary,
-          recordCount: indexed.recordIndex.offsets.length,
-          channelData: indexed.channelData,
-        };
-        const prepared = bindLogToActiveIni(rawSummary, indexed.channelData);
-        const uiStart = now();
-        const uiPerformance = loggerPage.setLog(
-          prepared.summary,
-          indexed.recordIndex.offsets.length,
-          prepared.channelData,
-          prepared.binding
-            ? {
-                unavailableChannelIds: [...prepared.binding.unavailableChannelIds],
-                channelIdAliases: prepared.binding.workspaceChannelAliases,
-              }
-            : undefined,
-        );
-        const uiPopulateMs = now() - uiStart;
-
-        performanceDiagnostics.recordLoad({
-          fileName: indexed.summary.source.displayName,
-          importMode: 'worker-staged',
-          scanMode: indexed.performance.scanMode,
-          fileSizeBytes: indexed.summary.source.sizeBytes ?? file.size,
-          recordCount: indexed.recordIndex.offsets.length,
-          channelCount: indexed.summary.channels.length,
-          importTotalMs: indexed.importTotalMs,
-          headerMs: indexed.performance.headerMs,
-          headerReadMs: indexed.performance.headerReadMs,
-          headerCpuMs: indexed.performance.headerCpuMs,
-          recordScanMs: indexed.performance.recordScanMs,
-          recordReadMs: indexed.performance.recordReadMs,
-          recordCpuMs: indexed.performance.recordCpuMs,
-          checksumBytes: 0,
-          checksumCpuMs: 0,
-          checksumBenchmarkMs: 0,
-          diagnosticCpuMs: indexed.performance.diagnosticCpuMs,
-          indexCpuMs: indexed.performance.indexCpuMs,
-          finalizeMs: indexed.performance.finalizeMs,
-          uiPopulateMs,
-          uiWorkspaceMs: uiPerformance.workspaceMs,
-          uiChannelModelMs: uiPerformance.channelModelMs,
-          uiInspectorMs: uiPerformance.inspectorMs,
-          uiTimelineMs: uiPerformance.timelineMs,
-          uiGraphSetupMs: uiPerformance.graphSetupMs,
-          uiLayoutMs: uiPerformance.layoutMs,
-          uiValueSearchMs: uiPerformance.valueSearchMs,
-          uiViewportMs: uiPerformance.viewportMs,
-          uiDiagnosticsMs: uiPerformance.diagnosticsMs,
-          sourceReadCount: indexed.sourceStats.readCount,
-          sourceBytesRead: indexed.sourceStats.bytesRead,
-          physicalReadCount: indexed.sourceStats.physicalReadCount,
-          physicalBytesRead: indexed.sourceStats.physicalBytesRead,
-          cacheHitBytes: indexed.sourceStats.cacheHitBytes,
-          cacheBytes: indexed.sourceStats.cacheBytes,
-          cachePageCount: indexed.sourceStats.cachePageCount,
-          workerSourceRuntime: indexed.sourceRuntime,
-        });
-
-        const reusablePriorities = prioritizedWorkspaceSourceChannelIds(
-          reusableWorkspaceBeforeLog,
-          prepared.binding?.logicalToSourceChannelId,
-        );
-        let persistedPriorities: string[] = [];
-        try {
-          const persistedForPriority = workspaceStorage.load(indexed.summary.source);
-          if (persistedForPriority) {
-            persistedPriorities = prioritizedWorkspaceSourceChannelIds(
-              persistedForPriority.workspace,
-              prepared.binding?.logicalToSourceChannelId,
-            );
+    const run = async (): Promise<void> => {
+      let stagedResult: StagedValidatedMlgFile | undefined;
+      try {
+        if (supportsStagedMlgWorker()) {
+          try {
+            const before = captureWorkspaceState();
+            const staged = importMlgFileStaged(file, priorityCaptureSelectorsForWorkspace(before));
+            activeStagedImport = staged;
+            const indexed = await staged.indexed;
+            if (activeSourceLoad !== operation) return;
+            let persisted: WebWorkspaceState | undefined;
+            try {
+              persisted = workspaceStorage.load(indexed.summary.source, { channelPrioritiesOnly: true })?.workspace;
+            } catch {
+              // Prioritization is optional. Actual restore reports storage errors.
+            }
+            const aliases = activeIniCatalog
+              ? bindChannelCatalogToLog(activeIniCatalog, indexed.summary.channels, indexed.channelData).logicalToSourceChannelId
+              : undefined;
+            const priority = [...new Set([
+              ...prioritizedWorkspaceSourceChannelIds(before, aliases),
+              ...(persisted ? prioritizedWorkspaceSourceChannelIds(persisted, aliases) : []),
+            ])];
+            appStatus.textContent = 'Validating recording CRC and clock…';
+            staged.startValidation(priority);
+            stagedResult = await staged.validated;
+          } catch (error) {
+            if (activeSourceLoad !== operation) return;
+            if (error instanceof MlgFormatError) throw error;
+            activeStagedImport?.cancel();
+            activeStagedImport = undefined;
+            recorder.record({ recordKind: 'event', subsystem: 'source', component: 'log-import', name: 'source.load.worker-fallback', origin: 'system', ...(operation ? { operationId: operation.id } : {}) });
+            appStatus.textContent = 'Worker unavailable · using main thread…';
+            parserStatus.textContent = 'LOG-MLG · worker fallback';
           }
-        } catch {
         }
-        const prioritizedSourceChannelIds = [...new Set([
-          ...reusablePriorities,
-          ...persistedPriorities,
-        ])];
-        staged.startValidation(prioritizedSourceChannelIds);
-
-        let validationApplied = false;
-        let publishedValidatedContext = false;
-        const workspaceRestore = loadPersistedWorkspace(indexed.summary.source).then(async (restored) => {
-          if (!restored) await loggerPage.restoreActiveWorkspace();
-          if (currentRawLog?.channelData !== indexed.channelData) return;
-          publishAnalysisInputs();
-          publishedValidatedContext = validationApplied;
-          resetWorkspaceHistory();
-          scheduleWorkspaceSave();
-        });
-        void workspaceRestore.catch((error: unknown) => {
-          if (currentRawLog?.channelData !== indexed.channelData) return;
-          publishAnalysisInputs();
-          publishedValidatedContext = validationApplied;
-          setPersistenceStatus(error instanceof Error ? `Log loaded, but workspace restore failed: ${error.message}` : 'Log loaded, but workspace restore failed.');
-        });
-
-        loadedLog.textContent = indexed.summary.source.displayName;
-        setSourceLoadState(
-          openButton,
-          'loading',
-          prioritizedSourceChannelIds.length > 0
-            ? `${indexed.summary.source.displayName} · prioritizing ${prioritizedSourceChannelIds.length.toLocaleString()} restored channel(s) during CRC validation`
-            : `${indexed.summary.source.displayName} · CRC validating`,
-        );
-        appStatus.textContent = prioritizedSourceChannelIds.length > 0
-          ? 'Ready · prioritizing restored channels during CRC…'
-          : 'Ready · validating CRC…';
-        parserStatus.textContent = `MLG v${indexed.header.version} · ${indexed.recordIndex.offsets.length.toLocaleString()} records · CRC validating`;
-        appStatus.textContent += mlgTailStatus(indexed.summary.diagnostics);
-        parserStatus.textContent += mlgTailStatus(indexed.summary.diagnostics);
-        openButton.title += mlgTailStatus(indexed.summary.diagnostics);
-        openButton.disabled = false;
-
-        void staged.validated
-          .then(async (validated) => {
-            if (activeStagedImport !== staged) return;
-            if (currentRawLog?.channelData === indexed.channelData) {
-              currentRawLog = {
-                ...currentRawLog,
-                summary: {
-                  ...indexed.summary,
-                  diagnostics: validated.diagnostics,
-                },
-              };
-            }
-            loggerPage.setDiagnostics(validated.diagnostics, indexed.summary.source);
-            loggerPage.refreshValidity();
-            validationApplied = true;
-            // Wait for restore before publishing the final source/validity revision.
-
-            await workspaceRestore.catch(() => undefined);
-            if (activeStagedImport !== staged) return;
-            if (!publishedValidatedContext) publishAnalysisInputs();
-            const postValidationRuntime = loggerPage.getRuntimeDiagnosticSnapshot();
-            if (
-              postValidationRuntime.activeTraceCount
-              < postValidationRuntime.renderableAssignedChannelCount
-            ) {
-              loggerPage.reconcileAssignedChannels();
-            }
-
-            performanceDiagnostics.recordValidation({
-              fileName: indexed.summary.source.displayName,
-              fullyValidatedMs: validated.completedMs,
-              validationMs: validated.performance.totalMs,
-              validationReadMs: validated.performance.sourceReadMs,
-              validationChecksumCpuMs: validated.performance.checksumCpuMs,
-              validationDiagnosticCpuMs: validated.performance.diagnosticCpuMs,
-              validationChecksumBytes: validated.performance.checksumBytes,
-              validationMode: validated.validationMode,
-              ...(validated.sidecar ? {
-                sidecarStatus: validated.sidecar.performance.totalMs === 0 ? 'reused' as const : 'built' as const,
-                sidecarTotalMs: validated.sidecar.performance.totalMs,
-                sidecarTransposeMs: validated.sidecar.performance.transposeMs,
-                sidecarWriteMs: validated.sidecar.performance.writeMs,
-                sidecarBytesWritten: validated.sidecar.performance.bytesWritten,
-                sidecarStripeCount: validated.sidecar.manifest.stripes.length,
-                sidecarTargetStripeBytes: validated.sidecar.manifest.targetStripeBytes,
-                sidecarTotalBytes: validated.sidecar.manifest.totalBytes,
-              } : {}),
-            });
-            setValidatedMlgLoadStatus(
-              indexed.summary.source.displayName,
-              indexed.header.version,
-              indexed.recordIndex.offsets.length,
-              validated.diagnostics,
-            );
-            finishSourceLoad(loadOperation, 'success');
-            activeStagedImport = undefined;
-          })
-          .catch((error: unknown) => {
-            if (activeStagedImport !== staged) return;
-            loggerPage.setDiagnostics([
-              ...indexed.summary.diagnostics,
-              {
-                code: 'mlg-crc-validation-failed',
-                severity: 'error',
-                message: error instanceof Error ? error.message : 'CRC validation worker failed.',
-                recoverable: true,
-              },
-            ], indexed.summary.source);
-            finishSourceLoad(loadOperation, 'failure');
-            setSourceLoadState(openButton, 'issue', 'Log loaded, but CRC validation failed');
-            appStatus.textContent = 'Ready · CRC validation failed';
-            parserStatus.textContent = 'LOG-MLG · background CRC validation failed';
-            activeStagedImport = undefined;
-          });
-      })
-      .catch((workerError: unknown) => {
-        if (activeStagedImport !== staged) return;
+        const parsed = stagedResult?.finalized ?? await importMlgFile(file);
+        if (activeSourceLoad !== operation) return;
+        await recordFullLoad(file, parsed, operation, stagedResult);
+        if (activeSourceLoad !== operation) return;
+        finishSourceLoad(operation, 'success');
         activeStagedImport = undefined;
-        if (workerError instanceof MlgFormatError) {
-          currentRawLog = undefined;
-          finishSourceLoad(loadOperation, 'failure');
-          loggerPage.setImportError(importErrorMessage(workerError), loadOperation ? {operationId:loadOperation.id} : {});
+      } catch (error) {
+        if (activeSourceLoad !== operation) return;
+        activeStagedImport = undefined;
+        finishSourceLoad(operation, 'failure');
+        const message = importErrorMessage(error);
+        if (!currentRawLog) {
+          loggerPage.setImportError(message, operation ? { operationId: operation.id } : {});
           publishAnalysisInputs();
-          activeWorkspaceSource = undefined;workspacePersistenceBlocked = false;forgetWorkspaceButton.disabled = true;
-          setPersistenceStatus('Open a log to enable per-log local restore.');
-          setSourceLoadState(openButton, 'issue', `Log import failed: ${importErrorMessage(workerError)}`);
-          appStatus.textContent = 'Import failed';parserStatus.textContent = 'LOG-MLG · parser error';openButton.disabled = false;
-          return;
         }
-        setSourceLoadState(openButton, 'loading', `${file.name} · worker unavailable, using main thread`);
-        recorder.record({ recordKind: 'event', subsystem: 'source', component: 'log-import', name: 'source.load.worker-fallback', origin: 'system', ...(loadOperation ? { operationId: loadOperation.id } : {}) });
-        appStatus.textContent = 'Worker unavailable · using main thread…';
-        parserStatus.textContent = 'LOG-MLG · worker fallback';
-        void importOnMainThread(file, loadOperation)
-          .catch((error: unknown) => {
-            const message = importErrorMessage(error ?? workerError);
-            currentRawLog = undefined;
-            finishSourceLoad(loadOperation, 'failure');
-            loggerPage.setImportError(message, loadOperation ? { operationId: loadOperation.id } : {});
-            publishAnalysisInputs();
-            setSourceLoadState(openButton, 'issue', `Log import failed: ${message}`);
-            appStatus.textContent = 'Import failed';
-            parserStatus.textContent = 'LOG-MLG · parser error';
-          })
-          .finally(() => { openButton.disabled = false; });
-      });
+        setSourceLoadState(openButton, 'issue', `Log import failed: ${message}`);
+        appStatus.textContent = 'Import failed';
+        parserStatus.textContent = 'LOG-MLG · parser error';
+      }
+    };
+    void run();
   });
 
   app.append(header, msqNotice, loggerPage.element, analyzerPage.element, histogramPage.element, footer, fileInput, iniInput, msqInput);

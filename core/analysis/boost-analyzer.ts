@@ -337,7 +337,7 @@ function findOpenLoopSpoolEvents(samples: readonly PhysicalBoostSample[], rawCon
   });
 
   for (const sample of samples) {
-    if (previous && (sample.sampleIndex !== previous.sampleIndex + 1 || sample.timeMs <= previous.timeMs)) reset();
+    if (previous && (sample.sampleIndex !== previous.sampleIndex + 1 || sample.timeMs < previous.timeMs)) reset();
     if (sample.measured <= config.startPressure) {
       start = sample;
       attainment10 = undefined;
@@ -705,7 +705,7 @@ function findSpoolEvents(samples: readonly TrackingSample[], rawConfig: BoostSpo
 
   let previous: TrackingSample | undefined;
   for (const sample of samples) {
-    if (previous && (sample.timeMs <= previous.timeMs || sample.sampleIndex !== previous.sampleIndex + 1)) reset();
+    if (previous && (sample.timeMs < previous.timeMs || sample.sampleIndex !== previous.sampleIndex + 1)) reset();
     previous = sample;
     if (!start) {
       if (sample.target >= config.minimumTargetPressure && sample.measured <= config.startPressure) {
@@ -803,8 +803,13 @@ function findSteadyStateWindows(samples: readonly TrackingSample[], rawConfig: B
     const current = samples[index]!;
     const dtMs = current.timeMs - previous.timeMs;
     const contiguous = current.sampleIndex === previous.sampleIndex + 1;
-    if (!contiguous || dtMs <= 0) {
+    if (!contiguous || dtMs < 0) {
       flush();
+      continue;
+    }
+    if (dtMs === 0) {
+      // Retain observations in an established window without estimating a rate.
+      if (segment.length > 0) segment.push(current);
       continue;
     }
     const seconds = dtMs / 1000;

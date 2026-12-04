@@ -48,12 +48,25 @@ export interface SourceContinuityEvidence {
   /** Display-only line-interruption bounds; not a measured unavailable duration. */
   readonly traceStartMs?: number;
   readonly traceEndMs?: number;
+  readonly timeAnchor?: 'trusted-neighbors';
 }
 
 export interface SourceIntegrityDiagnosticMetadata {
   readonly kind: SourceIntegrityKind;
   readonly breaksContinuity: boolean;
   readonly evidence?: SourceContinuityEvidence;
+}
+
+export interface TimeAuthorityProvenance {
+  readonly source: 'recorded-time' | 'header-clock';
+  readonly policyVersion: number;
+  readonly reason: string;
+  readonly trustedStartMs: number;
+  readonly trustedEndMs: number;
+  readonly fieldIndex?: number;
+  readonly unit?: string;
+  readonly originIndex?: number;
+  readonly originSeconds?: number;
 }
 
 export interface ParserDiagnostic {
@@ -73,6 +86,7 @@ export interface ParserDiagnostic {
   readonly timeMs?: number;
   /** Optional source-integrity semantics used by presentation without re-parsing diagnostic text. */
   readonly sourceIntegrity?: SourceIntegrityDiagnosticMetadata;
+  readonly timeAuthority?: TimeAuthorityProvenance;
 }
 
 export interface LogSourceIdentity {
@@ -80,6 +94,7 @@ export interface LogSourceIdentity {
   readonly displayName: string;
   readonly format: string;
   readonly sizeBytes: number;
+  readonly timePolicyFingerprint?: string;
 }
 
 export type ChannelValueType = 'integer' | 'number' | 'bitfield';
@@ -186,6 +201,9 @@ export interface NumericChannelDataSource {
 export interface LogMarker {
   readonly timeMs: number;
   readonly label: string;
+  readonly sourceOffset?: number;
+  readonly headerTimeMs?: number;
+  readonly timeAnchor?: 'trusted-neighbors';
 }
 
 export interface LogTimeRange {
