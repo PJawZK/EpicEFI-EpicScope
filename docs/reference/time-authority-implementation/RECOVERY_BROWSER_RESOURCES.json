@@ -1,0 +1,127 @@
+{
+  "sidecar": [
+    {
+      "mode": "staged",
+      "attempt": 1,
+      "name": "SyntheticRecordedTime",
+      "readyMs": 883,
+      "status": "Ready · 1 unrecovered CRC record · incomplete tail excluded",
+      "parser": "MLG v2 · 320,005 records · CRC checked · 1 unrecovered CRC record · local only · incomplete tail excluded · recorded Time clock",
+      "records": 320005,
+      "recovered": 0,
+      "unrecovered": 1,
+      "tail": true,
+      "clock": "Clock: validated recorded Time (s); origin at original record 0 (2 s); trusted extent 0 to 1250015.625 ms.",
+      "inactiveRegressions": 0,
+      "activeRegressions": 0,
+      "sidecar": "built",
+      "validationMs": 60.200000000186265,
+      "importMessages": [
+        "indexed",
+        "validated"
+      ],
+      "loaded": "SyntheticRecordedTime.mlg"
+    },
+    {
+      "mode": "staged",
+      "attempt": 2,
+      "name": "SyntheticRecordedTime",
+      "readyMs": 673,
+      "status": "Ready · 1 unrecovered CRC record · incomplete tail excluded",
+      "parser": "MLG v2 · 320,005 records · CRC checked · 1 unrecovered CRC record · local only · incomplete tail excluded · recorded Time clock",
+      "records": 320005,
+      "recovered": 0,
+      "unrecovered": 1,
+      "tail": true,
+      "clock": "Clock: validated recorded Time (s); origin at original record 0 (2 s); trusted extent 0 to 1250015.625 ms.",
+      "inactiveRegressions": 0,
+      "activeRegressions": 0,
+      "sidecar": "reused",
+      "validationMs": 27.09999999962747,
+      "importMessages": [
+        "indexed",
+        "validated"
+      ],
+      "loaded": "SyntheticRecordedTime.mlg"
+    },
+    {
+      "mode": "sidecar-disabled",
+      "attempt": 1,
+      "name": "SyntheticRecordedTime",
+      "readyMs": 742,
+      "status": "Ready · 1 unrecovered CRC record · incomplete tail excluded",
+      "parser": "MLG v2 · 320,005 records · CRC checked · 1 unrecovered CRC record · local only · incomplete tail excluded · recorded Time clock",
+      "records": 320005,
+      "recovered": 0,
+      "unrecovered": 1,
+      "tail": true,
+      "clock": "Clock: validated recorded Time (s); origin at original record 0 (2 s); trusted extent 0 to 1250015.625 ms.",
+      "inactiveRegressions": 0,
+      "activeRegressions": 0,
+      "sidecar": "unavailable",
+      "validationMs": 17,
+      "importMessages": [
+        "indexed",
+        "validated"
+      ],
+      "loaded": "SyntheticRecordedTime.mlg"
+    }
+  ],
+  "resources": [
+    {
+      "mode": "staged",
+      "beforeHeap": 3163188,
+      "readyHeap": 7807256,
+      "longTaskCount": 2,
+      "longestTaskMs": 1064,
+      "totalLongTaskMs": 1152,
+      "worker": {
+        "indexed": {
+          "deliveredBufferBytes": 70289304
+        },
+        "validated": {
+          "deliveredBufferBytes": 4134572,
+          "validationMs": 11902.799999999814
+        }
+      },
+      "name": "Oct25",
+      "readyMs": 18116,
+      "status": "Ready · 28 unrecovered CRC records · incomplete tail excluded",
+      "parser": "MLG v2 · 159,022 records · CRC checked · 28 unrecovered CRC records · local only · incomplete tail excluded · recorded Time clock",
+      "records": 159022,
+      "recovered": 701,
+      "unrecovered": 28,
+      "tail": true,
+      "clock": "Clock: validated recorded Time (s); origin at original record 0 (0 s); trusted extent 0 to 2274393.06640625 ms.",
+      "inactiveRegressions": 3,
+      "activeRegressions": 0,
+      "importMessages": [
+        "indexed",
+        "validated"
+      ],
+      "loaded": "Oct25.mlg"
+    },
+    {
+      "mode": "fallback",
+      "beforeHeap": 3169004,
+      "readyHeap": 13923288,
+      "longTaskCount": 6,
+      "longestTaskMs": 1021,
+      "totalLongTaskMs": 1544,
+      "worker": {},
+      "name": "Oct25",
+      "readyMs": 4664,
+      "status": "Ready · 28 unrecovered CRC records · incomplete tail excluded",
+      "parser": "MLG v2 · 159,022 records · CRC checked · 28 unrecovered CRC records · local only · incomplete tail excluded · recorded Time clock",
+      "records": 159022,
+      "recovered": 701,
+      "unrecovered": 28,
+      "tail": true,
+      "clock": "Clock: validated recorded Time (s); origin at original record 0 (0 s); trusted extent 0 to 2274393.06640625 ms.",
+      "inactiveRegressions": 3,
+      "activeRegressions": 0,
+      "importMessages": [],
+      "loaded": "Oct25.mlg"
+    }
+  ]
+}

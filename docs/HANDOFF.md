@@ -10,7 +10,7 @@ Documentation-only maintenance must not alter application source, package depend
 
 ## Canonical time-authority recovery
 
-The [recovery validation record](reference/time-authority-implementation/RECOVERY_VALIDATION.md) documents the reconstructed Stages 3–7 and the checks run on the separate recovery branch. All eight production import replays passed. Original tune-dependent checks and manual UI acceptance remain pending.
+The [recovery validation record](reference/time-authority-implementation/RECOVERY_VALIDATION.md) documents the reconstructed Stages 3–7 and the checks run on the separate recovery branch. All eight production import replays passed. Historical INI-dependent numerical validation is deferred until the two matching INIs and original tune inputs are available. Follow the [manual acceptance checklist](reference/time-authority-implementation/RECOVERY_VALIDATION.md#manual-ui-acceptance) on the [recovery preview](https://pjawzk.github.io/EpicEFI-EpicScope/previews/pr-469/) from [draft PR #469](https://github.com/PJawZK/EpicEFI-EpicScope/pull/469). Review large-log responsiveness and the remaining measurement limits alongside the functional checks.
 
 ## Historical Stage 2 time-authority checkpoint — 2026-11-12
 
