@@ -1,3 +1,5 @@
+import { createMlgTimeCapture } from './mlg-time-capture';
+import { resolveMlgTimeCandidate, type MlgTimeResolution } from './mlg-time-authority';
 import { projectMlgContinuityDiagnostics } from './mlg-continuity';
 import { getTimeQueryIndex } from '../../log-model/time-query-index';
 import type {
@@ -37,6 +39,7 @@ export interface ParsedMlgLog {
   readonly recordIndex: MlgRecordIndex;
   readonly channelData: NumericChannelDataSource;
   readonly performance: MlgParsePerformance;
+  readonly timeResolution?: MlgTimeResolution;
 }
 
 function buildTimeRange(timeMs: Float64Array): LogTimeRange | undefined {
@@ -56,7 +59,7 @@ function buildTimeRange(timeMs: Float64Array): LogTimeRange | undefined {
 export async function parseMlg(
   source: RandomAccessByteSource,
   sourceIdentity: LogSourceIdentity,
-  options: { readonly incompleteTail?: 'reject' | 'retain-complete-records' } = {},
+  options: { readonly incompleteTail?: 'reject' | 'retain-complete-records'; readonly prepareTimeAuthority?: boolean } = {},
 ): Promise<ParsedMlgLog> {
   const now = (): number => globalThis.performance?.now() ?? Date.now();
   const totalStart = now();
@@ -68,11 +71,17 @@ export async function parseMlg(
   const headerReadMs = Math.max(0, headerPhysicalReadEnd - headerPhysicalReadStart);
   const headerCpuMs = Math.max(0, headerMs - headerReadMs);
 
+  const capture = options.prepareTimeAuthority ? createMlgTimeCapture(headerResult.fields) : undefined;
   const scanStart = now();
-  const scanResult = await scanMlgRecords(source, headerResult.header, {incompleteTail: options.incompleteTail ?? 'reject'});
+  const scanResult = await scanMlgRecords(source, headerResult.header, {...capture?.options, incompleteTail: options.incompleteTail ?? 'reject'});
   const recordScanMs = now() - scanStart;
 
   const finalizeStart = now();
+  const timeResolution = capture && resolveMlgTimeCandidate({
+    sourceId: sourceIdentity.id, validationRevision: 1, crcValidated: true,
+    index: scanResult.records, fields: headerResult.fields,
+    recordedValues: capture.finish(scanResult.records.offsets.length),
+  });
   const timeRange = buildTimeRange(scanResult.records.timeMs);
   const channelData = new MlgNumericChannelDataSource(
     source,
@@ -98,6 +107,7 @@ export async function parseMlg(
     fields: headerResult.fields,
     recordIndex: scanResult.records,
     channelData,
+    ...(timeResolution && { timeResolution }),
     performance: {
       scanMode: scanResult.performance.scanMode,
       headerMs,

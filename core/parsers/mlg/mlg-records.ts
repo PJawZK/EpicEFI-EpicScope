@@ -5,7 +5,7 @@ import type { MlgHeader } from './mlg-format';
 
 const STANDARD_BLOCK_TYPE = 0;
 const MARKER_BLOCK_TYPE = 1;
-const BLOCK_HEADER_LENGTH = 4;
+export const BLOCK_HEADER_LENGTH = 4;
 const MARKER_BLOCK_LENGTH = 54;
 const MARKER_MESSAGE_LENGTH = 50;
 const TIMESTAMP_MODULUS = 65_536;
@@ -45,6 +45,7 @@ export interface MlgRecordScanOptions {
   readonly validateCrc?: boolean;
   /** Strict by default; file import may retain an indexed prefix at physical EOF. */
   readonly incompleteTail?: 'reject' | 'retain-complete-records';
+  readonly onGeneralRecord?: (view: DataView, payloadOffset: number, recordIndex: number) => void;
   readonly onFixedRecordChunk?: (bytes: Uint8Array, firstRecordIndex: number, recordCount: number, blockLength: number) => void;
 }
 
@@ -554,6 +555,7 @@ async function scanMlgRecordsGeneral(
   header: MlgHeader,
   validateCrc: boolean,
   incompleteTail: MlgRecordScanOptions['incompleteTail'],
+  onGeneralRecord?: MlgRecordScanOptions['onGeneralRecord'],
 ): Promise<MlgRecordScanResult> {
   const offsets = new GrowingFloat64Buffer();
   const times = new GrowingFloat64Buffer();
@@ -613,6 +615,7 @@ async function scanMlgRecordsGeneral(
     const chunk = await readChunk(source, chunkStart, BLOCK_HEADER_LENGTH);
     sourceReadMs += now() - readStart;
     checksumBenchmarkChunk ??= chunk;
+    const view = onGeneralRecord && new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     let cursor = 0;
 
     while (cursor < chunk.byteLength) {
@@ -722,6 +725,7 @@ async function scanMlgRecordsGeneral(
         const unwrappedTimestamp = timestampEpoch + rawTimestamp;
         firstUnwrappedTimestamp ??= unwrappedTimestamp;
 
+        if (view) onGeneralRecord?.(view, cursor + BLOCK_HEADER_LENGTH, standardRecordIndex);
         offsets.push(absoluteOffset);
         times.push((unwrappedTimestamp - firstUnwrappedTimestamp) * TIMESTAMP_TICK_MS);
         rawTimestampTicks.push(rawTimestamp);
@@ -814,7 +818,7 @@ export async function scanMlgRecords(
 ): Promise<MlgRecordScanResult> {
   const validateCrc = options.validateCrc ?? true;
   const fixed = await tryScanFixedRecords(source, header, validateCrc, options.onFixedRecordChunk);
-  const result = fixed ?? await scanMlgRecordsGeneral(source, header, validateCrc, options.incompleteTail);
+  const result = fixed ?? await scanMlgRecordsGeneral(source, header, validateCrc, options.incompleteTail, options.onGeneralRecord);
 
   if (!validateCrc) return result;
 

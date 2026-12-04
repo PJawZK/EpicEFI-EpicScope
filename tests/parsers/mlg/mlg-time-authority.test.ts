@@ -1,4 +1,5 @@
 import {describe,it,expect} from 'vitest';
+import { createScalarHeaderFixture } from '../../logs/mlg-fixture-builder';
 import {resolveMlgTimeCandidate} from '../../../core/parsers/mlg/mlg-time-authority';
 import {classifyMlgRetryDiagnostics} from '../../../core/parsers/mlg/mlg-records';
 import type {MlgScalarFieldDescriptor} from '../../../core/parsers/mlg/mlg-format';
@@ -58,4 +59,37 @@ describe('inactive MLG time admission foundation',()=>{
   const n=320005,values=Array.from({length:n},(_,i)=>Math.floor(i/2)*.01),x=input(values),c=candidate(x);
   expect(c.source).toBe('recorded-time');expect(c.timeMs.length).toBe(n);expect(c.timeMs[1]).toBe(0);expect(c.timeMs[n-1]).toBeCloseTo(1600020);expect(x.index.headerTimeMs[n-1]).toBe((n-1)*10);
  });
+});
+
+it.each([false, true])('captures raw Time with no extra source reads, partial tail=%s', async partialTail => {
+  const header = createScalarHeaderFixture({version: 2, type: 7, name: 'Time', units: 's'});
+  const values = [999, 2, 2, 3];
+  const bytes = new Uint8Array(header.length + values.length * 9 + (partialTail ? 4 : 0));
+  const view = new DataView(bytes.buffer);
+  bytes.set(header);
+  for (const [i, value] of values.entries()) {
+    const at = header.length + i * 9;
+    bytes.set([0, i, 0, i * 10], at);
+    view.setFloat32(at + 4, value);
+    bytes[at + 8] = (bytes.subarray(at + 4, at + 8).reduce((a, b) => a + b) + (i === 0 ? 1 : 0)) & 255;
+  }
+  const memory = new MemoryByteSource(bytes);
+  const identity = {id: 'framing', displayName: 'framing.mlg', format: 'MLG', sizeBytes: bytes.length};
+  async function parse(prepareTimeAuthority: boolean) {
+    const reads: [number, number][] = [];
+    const result = await parseMlg({size: bytes.length, read(offset, length) {
+      reads.push([offset, length]);
+      return memory.read(offset, length);
+    }}, identity, {incompleteTail: 'retain-complete-records', prepareTimeAuthority});
+    return {result, reads};
+  }
+  const baseline = await parse(false);
+  const prepared = await parse(true);
+  expect(prepared.reads).toEqual(baseline.reads);
+  expect(prepared.result.performance.scanMode).toBe(partialTail ? 'general' : 'fixed');
+  expect(prepared.result.recordIndex).toEqual(baseline.result.recordIndex);
+  expect(prepared.result.timeResolution).toMatchObject({status: 'candidate', candidate: {
+    originIndex: 1, source: 'recorded-time', recordedValues: Float64Array.from(values),
+    timeEligible: Uint8Array.of(0, 1, 1, 1), timeMs: Float64Array.of(997000, 0, 0, 1000),
+  }});
 });
