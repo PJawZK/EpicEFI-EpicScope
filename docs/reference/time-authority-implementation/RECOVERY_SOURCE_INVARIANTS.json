@@ -1,0 +1,52 @@
+[
+  {
+    "name": "CHDL",
+    "records": 69566,
+    "clock": "recorded-time",
+    "originIndex": 0,
+    "originSeconds": 0.6819999814033508,
+    "trustedDuplicates": 13078,
+    "extent": {
+      "startMs": 0,
+      "endMs": 780886.9697451591,
+      "durationMs": 780886.9697451591
+    },
+    "testedChannels": [
+      "Time",
+      "RPM",
+      "MAP"
+    ],
+    "comparedSourceArrays": [
+      "offsets",
+      "headerTimeMs",
+      "rawTimestampTicks",
+      "counters",
+      "crcValid"
+    ]
+  },
+  {
+    "name": "Oct25",
+    "records": 159022,
+    "clock": "recorded-time",
+    "originIndex": 0,
+    "originSeconds": 0,
+    "trustedDuplicates": 28887,
+    "extent": {
+      "startMs": 0,
+      "endMs": 2274393.06640625,
+      "durationMs": 2274393.06640625
+    },
+    "testedChannels": [
+      "Time",
+      "RPM",
+      "MAP"
+    ],
+    "comparedSourceArrays": [
+      "offsets",
+      "headerTimeMs",
+      "rawTimestampTicks",
+      "counters",
+      "crcValid"
+    ]
+  }
+]

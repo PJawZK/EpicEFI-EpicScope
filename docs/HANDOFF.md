@@ -8,7 +8,11 @@ Updated 2026-11-10 (development continuation added; production baseline below re
 
 Documentation-only maintenance must not alter application source, package dependencies, build/deploy workflows, tests, data, storage, parsing or ECU behavior. Keep known gaps as evidence/policy questions, not unverified bug claims. Historic branches and checkpoint instructions are not continuation authority.
 
-## Canonical time-authority implementation — checkpoint, 2026-11-12
+## Canonical time-authority recovery
+
+The [recovery validation record](reference/time-authority-implementation/RECOVERY_VALIDATION.md) documents the reconstructed Stages 3–7 and the checks run on the separate recovery branch. The November 1 replays and manual acceptance remain pending.
+
+## Historical Stage 2 time-authority checkpoint — 2026-11-12
 
 The [implementation checkpoint](MLG_TIME_AUTHORITY_IMPLEMENTATION_CHECKPOINT.md) records completion of design item 2 only: both scanners preserve exact raw ticks/original header vector, retry grouping is independent of selected time, and a pure CRC-gated admission/fallback candidate resolver is covered by tests. **Recorded Time is not active.** Next is design item 3: eligibility/duplicate-safe queries and temporal calculations; only after that may import publication, migration and selected-clock markers be integrated. Checkpoint gates: 1,212 unit tests, 1,754 browser checks, typecheck/build and all-three-original admission/identity checks passed. Full activated redesign validation and manual UI acceptance are pending. No main merge; preserve this staged boundary and do not simply wire in the candidate array.
 
