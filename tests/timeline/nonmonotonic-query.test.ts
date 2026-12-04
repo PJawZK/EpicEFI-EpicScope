@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildRawViewportSeries, buildViewportEnvelope, buildViewportEnvelopeFromBlocks, buildEnvelopeBlockSummary, nearestNumericSample } from '../../core/timeline/viewport-series';
+import { buildViewportEnvelopeBreaks, buildRawViewportSeries, buildViewportEnvelope, buildViewportEnvelopeFromBlocks, buildEnvelopeBlockSummary, nearestNumericSample } from '../../core/timeline/viewport-series';
 import { idleContractMlg } from '../fixtures/idle/mlg-contract';
 import { parseMlg } from '../../core/parsers/mlg/mlg-parser';
 import { MemoryByteSource } from '../../core/parsers/byte-source';
-import { getTimeQueryIndex, TimeQueryIndex } from '../../core/log-model/time-query-index';
+import { getTimeQueryIndex, registerTimeGeometry, TimeQueryIndex } from '../../core/log-model/time-query-index';
 import { interpolateNumericRangeAtTime } from '../../core/analysis/ve-evidence-map';
 
 const range = () => ({ startSampleIndex: 0, timeMs: Float64Array.from([0, 10, 20, 5, 30]), values: Float64Array.from([0, 1, 2, 3, 4]), validity: new Uint8Array(5).fill(1) });
@@ -101,4 +101,15 @@ it('uses an eligible duplicate without crossing a CRC hole or selecting a future
   expect(interpolateNumericRangeAtTime(r, 10, 103)).toBe(3);
   expect(interpolateNumericRangeAtTime(r, 10, 101)).toBeUndefined();
   expect(interpolateNumericRangeAtTime(r, 5, 103)).toBeUndefined();
+});
+
+it('bridges only wire-recovered holes on both raw and dense selected-clock traces', () => {
+  const times = Float64Array.of(0, NaN, 10, NaN, 10, 20);
+  const validity = Uint8Array.of(1, 0, 1, 0, 1, 1);
+  registerTimeGeometry(times, validity, Uint8Array.of(0, 1, 0, 0, 0, 0));
+  const trace = {startSampleIndex: 0, timeMs: times, validity, values: Float64Array.of(10, NaN, 20, NaN, 30, 40)};
+  expect(buildRawViewportSeries(trace, 0, 20).map(p => p.breakBefore)).toEqual([true, false, true, false]);
+  const envelope = buildViewportEnvelope(trace, 0, 20, 100);
+  expect(buildViewportEnvelopeBreaks(trace, envelope)).toEqual([true, false, true, false]);
+  expect(interpolateNumericRangeAtTime(trace, 5, 2)).toBe(15);
 });

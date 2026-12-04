@@ -739,6 +739,7 @@ async function scanMlgRecordsGeneral(
           : Math.max(0, (epochAdjusted - firstUnwrappedTimestamp) * TIMESTAMP_TICK_MS);
         markers.push({
           timeMs: relativeTimeMs,
+          sourceOffset: absoluteOffset,
           label: decodeMarker(chunk.subarray(cursor, cursor + blockLength)),
         });
       }

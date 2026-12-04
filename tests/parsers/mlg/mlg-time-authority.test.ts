@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import { projectMlgTimeDiagnostics } from '../../../core/parsers/mlg/mlg-time-diagnostics';
+import { projectMlgTimeDiagnostics, projectMlgTimeMarkers } from '../../../core/parsers/mlg/mlg-time-diagnostics';
 import { createScalarHeaderFixture } from '../../logs/mlg-fixture-builder';
 import {resolveMlgTimeCandidate} from '../../../core/parsers/mlg/mlg-time-authority';
 import {classifyMlgRetryDiagnostics} from '../../../core/parsers/mlg/mlg-records';
@@ -115,4 +115,12 @@ it('anchors CRC evidence on trusted Time and keeps inactive header observations 
   expect(inactive?.message).toContain('original records 1 → 2');
   expect(inactive?.sourceIntegrity).toBeUndefined();
   expect(inactive?.timeMs).toBeUndefined();
+});
+
+it('puts a marker block on a trusted neighbor and preserves its observed header time', () => {
+  const x = input([1, 999, 2], [1, 0, 1]);
+  const marker = {sourceOffset: 105, timeMs: 3, label: 'Original marker'};
+  expect(projectMlgTimeMarkers([marker], x.index, candidate(x))).toEqual([{
+    sourceOffset: 105, timeMs: 1000, label: 'Original marker', headerTimeMs: 3, timeAnchor: 'trusted-neighbors',
+  }]);
 });

@@ -1,4 +1,4 @@
-import type { ParserDiagnostic, SourceContinuityEvidence } from '../../log-model/log-types';
+import type { LogMarker, ParserDiagnostic, SourceContinuityEvidence } from '../../log-model/log-types';
 import { continuityEvidenceText, projectMlgContinuityDiagnostics } from './mlg-continuity';
 import { annotateMlgSourceIntegrityDiagnostics } from './mlg-integrity';
 import { BLOCK_HEADER_LENGTH, type MlgRecordIndex } from './mlg-records';
@@ -58,7 +58,7 @@ export function projectMlgTimeDiagnostics(
     const to = original[Math.min(original.length - 1, insertion)]!;
     const a = clock.timeMs[from]!, b = clock.timeMs[to]!;
     const evidence: SourceContinuityEvidence = {
-      classification: 'crc-exclusion', fromRecordIndex: from, toRecordIndex: to,
+      classification: 'crc-exclusion', timeAnchor: 'trusted-neighbors', fromRecordIndex: from, toRecordIndex: to,
       fromTimeMs: a, toTimeMs: b, fromOffset: index.offsets[from]!, toOffset: index.offsets[to]!,
       deltaMs: b - a, durationMs: Math.abs(b - a), cadenceSampleCount: 0, relatedCrcRecords: [excluded],
     };
@@ -76,4 +76,18 @@ export function projectMlgTimeDiagnostics(
     message: `Inactive header-clock observation. ${d.message}`,
   }));
   return [...moved, ...active, ...inactive, provenance];
+}
+
+/** Marker blocks carry a header tick but no recorded Time payload. Preserve
+ * the header reading and place the visible anchor at a trusted neighbor. */
+export function projectMlgTimeMarkers(markers: readonly LogMarker[], index: MlgRecordIndex, clock: MlgTimeCandidate): readonly LogMarker[] {
+  if (clock.source !== 'recorded-time' || !markers.length) return markers;
+  const original = Uint32Array.from(clock.timeEligible.keys()).filter(i => clock.timeEligible[i] === 1);
+  const offsets = Float64Array.from(original, i => index.offsets[i]!);
+  return markers.map(marker => {
+    if (marker.sourceOffset === undefined) return marker;
+    const position = offsetBound(offsets, marker.sourceOffset);
+    const sample = original[Math.min(position, original.length - 1)]!;
+    return {...marker, headerTimeMs: marker.timeMs, timeMs: clock.timeMs[sample]!, timeAnchor: 'trusted-neighbors'};
+  });
 }

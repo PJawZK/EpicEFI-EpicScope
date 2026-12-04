@@ -1,10 +1,12 @@
-import { getTimeQueryIndex } from '../log-model/time-query-index';
+import { canBridgeTimeSlots, getTimeQueryIndex, hasTimeGeometry, isRecoveredTimeSlot, viewTimeAxis } from '../log-model/time-query-index';
 import type { NumericChannelEnvelopeBlocks, NumericChannelRange } from '../log-model/log-types';
 
 export interface ViewportEnvelopeColumn {
   readonly x: number;
   /** Present only when the source has multiple monotonic runs. */
   readonly sourceRun?: number;
+  readonly firstSourceIndex?: number;
+  readonly lastSourceIndex?: number;
   readonly first: number;
   readonly firstTimeMs: number;
   readonly min: number;
@@ -24,6 +26,8 @@ export interface ViewportEnvelope {
 }
 
 interface BucketState {
+  firstSourceIndex?: number;
+  lastSourceIndex?: number;
   first: number;
   firstTimeMs: number;
   min: number;
@@ -253,6 +257,7 @@ function buildMonotonicEnvelope(
 
   const span = Math.max(1e-9, endMs - startMs);
   const buckets = new Map<number, BucketState>();
+  const preserveSourceIndices = hasTimeGeometry(range.timeMs);
   let valueMin = Number.POSITIVE_INFINITY;
   let valueMax = Number.NEGATIVE_INFINITY;
   let validSampleCount = 0;
@@ -284,10 +289,12 @@ function buildMonotonicEnvelope(
         bucket.max = value;
         bucket.maxTimeMs = timeMs;
       }
+      if (preserveSourceIndices) bucket.lastSourceIndex = index;
       bucket.last = value;
       bucket.lastTimeMs = timeMs;
     } else {
       buckets.set(x, {
+        ...(preserveSourceIndices ? {firstSourceIndex: index, lastSourceIndex: index} : {}),
         first: value,
         firstTimeMs: timeMs,
         min: value,
@@ -325,10 +332,12 @@ export function buildViewportEnvelopeBreaks(range: NumericChannelRange, envelope
     const previous = envelope.columns[index - 1];
     if (!previous || previous.sourceRun !== column.sourceRun) return true;
     const timeIndex = getTimeQueryIndex(range.timeMs), run = timeIndex.runs[column.sourceRun ?? 0]!;
-    const start = timeIndex.bound(previous.lastTimeMs, run.start, run.end, true);
-    const end = timeIndex.bound(column.firstTimeMs, run.start, run.end);
+    const start = previous.lastSourceIndex === undefined
+      ? timeIndex.bound(previous.lastTimeMs, run.start, run.end, true)
+      : previous.lastSourceIndex + 1;
+    const end = column.firstSourceIndex ?? timeIndex.bound(column.firstTimeMs, run.start, run.end);
     for (let i = start; i < end; i++) {
-      if (range.validity[i] !== 1 || !Number.isFinite(range.values[i]) || !Number.isFinite(range.timeMs[i])) return true;
+      if (!isRecoveredTimeSlot(range.timeMs, i) && (range.validity[i] !== 1 || !Number.isFinite(range.values[i]) || !Number.isFinite(range.timeMs[i]))) return true;
     }
     return false;
   });
@@ -361,8 +370,12 @@ export function buildRawViewportSeries(
   let previousValidTime: number | undefined;
   let pendingInvalidTime: number | undefined;
 
+  let previousSpan: typeof spans[number] | undefined;
   for (const span of spans) {
-  forceBreak = true; previousValidTime = undefined; pendingInvalidTime = undefined;
+  if (!previousSpan || previousSpan.run !== span.run || !canBridgeTimeSlots(range.timeMs, previousSpan.end - 1, span.start)) {
+    forceBreak = true; previousValidTime = undefined; pendingInvalidTime = undefined;
+  }
+  previousSpan = span;
   for (let index = span.start; index < span.end; index += 1) {
     const timeMs = range.timeMs[index];
     const value = range.values[index];
@@ -451,5 +464,5 @@ export function sliceNumericRangeByTime(range: NumericChannelRange, startMs: num
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) throw new RangeError('Invalid recorded presentation bounds.');
   const cover = getTimeQueryIndex(range.timeMs).cover(startMs, endMs);
   const start = cover.startSampleIndex, end = start + cover.sampleCount;
-  return { startSampleIndex: range.startSampleIndex + start, timeMs: range.timeMs.subarray(start, end), values: range.values.subarray(start, end), validity: range.validity.subarray(start, end) };
+  return { startSampleIndex: range.startSampleIndex + start, timeMs: viewTimeAxis(range.timeMs, start, end), values: range.values.subarray(start, end), validity: range.validity.subarray(start, end) };
 }

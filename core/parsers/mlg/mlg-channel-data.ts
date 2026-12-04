@@ -1,4 +1,4 @@
-import { getTimeQueryIndex } from '../../log-model/time-query-index';
+import { getTimeQueryIndex, sliceTimeAxis } from '../../log-model/time-query-index';
 import type {
   NumericChannelBatchResult,
   NumericChannelDataSource,
@@ -183,7 +183,7 @@ export class MlgNumericChannelDataSource implements NumericChannelDataSource {
     const end = offset + sampleCount;
     return {
       startSampleIndex,
-      timeMs: entry.range.timeMs.slice(offset, end),
+      timeMs: sliceTimeAxis(entry.range.timeMs, offset, end),
       values: entry.range.values.slice(offset, end),
       validity: entry.range.validity.slice(offset, end),
     };
@@ -242,7 +242,7 @@ export class MlgNumericChannelDataSource implements NumericChannelDataSource {
     const isFullRange = startSampleIndex === 0 && sampleCount === this.sampleCount;
     const timeMs = isFullRange
       ? this.recordIndex.timeMs
-      : this.recordIndex.timeMs.slice(startSampleIndex, startSampleIndex + sampleCount);
+      : sliceTimeAxis(this.recordIndex.timeMs, startSampleIndex, startSampleIndex + sampleCount);
     const validity = isFullRange
       ? this.recordIndex.crcValid
       : this.recordIndex.crcValid.slice(startSampleIndex, startSampleIndex + sampleCount);
@@ -381,7 +381,7 @@ export class MlgNumericChannelDataSource implements NumericChannelDataSource {
     }
 
     const values = new Float64Array(sampleCount);
-    const timeMs = this.recordIndex.timeMs.slice(startSampleIndex, startSampleIndex + sampleCount);
+    const timeMs = sliceTimeAxis(this.recordIndex.timeMs, startSampleIndex, startSampleIndex + sampleCount);
     const validity = this.recordIndex.crcValid.slice(startSampleIndex, startSampleIndex + sampleCount);
     const firstChunk = Math.floor(startSampleIndex / DECODED_CHANNEL_CHUNK_SAMPLES);
     const lastChunk = Math.floor((startSampleIndex + sampleCount - 1) / DECODED_CHANNEL_CHUNK_SAMPLES);

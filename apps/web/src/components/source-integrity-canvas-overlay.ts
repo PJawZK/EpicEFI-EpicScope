@@ -1,5 +1,5 @@
 import {sourceIntegrityDisplayClusters,sourceIntegrityMarkerColor} from '../app/source-integrity-markers';
-import { createOrderedBridgeLookup } from './source-integrity-bridges';
+import { createOrderedBridgeLookup, trustedNeighborBridge } from './source-integrity-bridges';
 import type { NumericChannelRange } from '../../../../core/log-model/log-types';
 import type { SourceIntegrityMarker } from '../app/source-integrity-markers';
 
@@ -196,7 +196,9 @@ export function createSourceIntegrityCanvasOverlay(
         if(marker.kind==="channel-unavailable" && !layout.traces.some(t=>t.channelId===marker.evidence?.channelId))continue;
         const bridges = [];
         for (const { trace, lookup } of span<=MAX_RENDERED_VIEWPORT_SPAN_MS && (marker.kind==="corrupt-record" || marker.kind==="delivery-loss") ? lookups : []) {
-          const bridge = lookup(marker.timeMs);
+          const bridge = marker.evidence?.timeAnchor === 'trusted-neighbors' && !marker.clusteredEventCount
+            ? trustedNeighborBridge(trace.range, marker.evidence)
+            : lookup(marker.timeMs);
           if (bridge) bridges.push({ trace, bridge });
         }
 

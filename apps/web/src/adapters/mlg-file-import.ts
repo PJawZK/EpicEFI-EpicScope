@@ -17,7 +17,7 @@ export async function importMlgFile(file: File, sourceIdentity?: LogSourceIdenti
     displayName: file.name,
     format: 'MLG',
     sizeBytes: file.size,
-  }, { incompleteTail: 'retain-complete-records', prepareTimeAuthority: true });
+  }, { incompleteTail: 'retain-complete-records', activateTimeAuthority: true });
   return {
     ...parsed,
     channelData: createPersistentColumnCacheDataSource(

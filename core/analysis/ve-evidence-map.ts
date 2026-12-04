@@ -1,4 +1,4 @@
-import { getTimeQueryIndex } from '../log-model/time-query-index';
+import { canBridgeTimeSlots, getTimeQueryIndex } from '../log-model/time-query-index';
 import { veAnalysisAxisIssue } from './ve-axis-validation';
 import { VE_ANALYSIS_BATCH_SIZE, finishVeAnalysis, sortVeAnalysisValues, type VeAnalysisSteps } from './ve-analysis-work';
 import type { NumericChannelRange } from '../log-model/log-types';
@@ -128,7 +128,7 @@ export function interpolateNumericRangeAtTime(range: NumericChannelRange, timeMs
     return undefined;
   }
   // An unavailable physical interval is never a measurement for interpolation.
-  if (high !== low + 1 || !usable(low) || !usable(high)) return undefined;
+  if (!canBridgeTimeSlots(range.timeMs, low, high) || !usable(low) || !usable(high)) return undefined;
   const lowTime = range.timeMs[low]!, highTime = range.timeMs[high]!;
   if (!(highTime > lowTime)) return undefined;
   return range.values[low]! + (range.values[high]! - range.values[low]!) * (timeMs - lowTime) / (highTime - lowTime);

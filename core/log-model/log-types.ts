@@ -48,6 +48,7 @@ export interface SourceContinuityEvidence {
   /** Display-only line-interruption bounds; not a measured unavailable duration. */
   readonly traceStartMs?: number;
   readonly traceEndMs?: number;
+  readonly timeAnchor?: 'trusted-neighbors';
 }
 
 export interface SourceIntegrityDiagnosticMetadata {
@@ -187,6 +188,9 @@ export interface NumericChannelDataSource {
 export interface LogMarker {
   readonly timeMs: number;
   readonly label: string;
+  readonly sourceOffset?: number;
+  readonly headerTimeMs?: number;
+  readonly timeAnchor?: 'trusted-neighbors';
 }
 
 export interface LogTimeRange {

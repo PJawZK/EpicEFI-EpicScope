@@ -154,7 +154,53 @@ export class TimeQueryIndex {
     return high > run.start && high < end ? [high - 1, high] : undefined;
   }
 }
-export function getTimeQueryIndex(times:Float64Array):TimeQueryIndex {let index=indexes.get(times);if(!index){index=new TimeQueryIndex(times);indexes.set(times,index);}return index;}
+interface TimeGeometry {
+  readonly eligibility: Uint8Array;
+  readonly recovered: Uint8Array;
+}
+const geometries = new WeakMap<Float64Array, TimeGeometry>();
+
+export function registerTimeGeometry(times: Float64Array, eligibility: Uint8Array, recovered: Uint8Array): void {
+  if (eligibility.length !== times.length || recovered.length !== times.length) throw new RangeError('Time geometry length mismatch');
+  geometries.set(times, {eligibility, recovered});
+  indexes.delete(times);
+}
+
+export function sliceTimeAxis(times: Float64Array, start: number, end: number): Float64Array {
+  const slice = times.slice(start, end);
+  const geometry = geometries.get(times);
+  if (geometry) registerTimeGeometry(slice, geometry.eligibility.subarray(start, end), geometry.recovered.subarray(start, end));
+  return slice;
+}
+
+export function viewTimeAxis(times: Float64Array, start: number, end: number): Float64Array {
+  const view = times.subarray(start, end);
+  const geometry = geometries.get(times);
+  if (geometry) registerTimeGeometry(view, geometry.eligibility.subarray(start, end), geometry.recovered.subarray(start, end));
+  return view;
+}
+
+export function hasTimeGeometry(times: Float64Array): boolean {
+  return geometries.has(times);
+}
+
+export function isRecoveredTimeSlot(times: Float64Array, index: number): boolean {
+  return geometries.get(times)?.recovered[index] === 1;
+}
+
+export function canBridgeTimeSlots(times: Float64Array, left: number, right: number): boolean {
+  for (let i = left + 1; i < right; i++) if (!isRecoveredTimeSlot(times, i)) return false;
+  return true;
+}
+
+export function getTimeQueryIndex(times: Float64Array): TimeQueryIndex {
+  let index = indexes.get(times);
+  if (!index) {
+    index = new TimeQueryIndex(times, geometries.get(times)?.eligibility);
+    indexes.set(times, index);
+  }
+  return index;
+}
 
 /** Legacy temporal detectors cannot merge histories solely because timestamps
  * overlap. Order-independent aggregates can still consume all selected records. */
