@@ -1,0 +1,83 @@
+[
+  {
+    "mode": "staged",
+    "name": "CHDL",
+    "status": "Ready · 1 unrecovered CRC record",
+    "parser": "MLG v2 · 69,566 records · CRC checked · 1 unrecovered CRC record · local only",
+    "records": 69566,
+    "recovered": 9,
+    "unrecovered": 1,
+    "tail": false,
+    "importMessages": [
+      "indexed",
+      "validated"
+    ],
+    "loaded": "CHDL.mlg"
+  },
+  {
+    "mode": "staged",
+    "name": "Oct25",
+    "status": "Ready · 28 unrecovered CRC records · incomplete tail excluded",
+    "parser": "MLG v2 · 159,022 records · CRC checked · 28 unrecovered CRC records · local only · incomplete tail excluded",
+    "records": 159022,
+    "recovered": 701,
+    "unrecovered": 28,
+    "tail": true,
+    "importMessages": [
+      "indexed",
+      "validated"
+    ],
+    "loaded": "Oct25.mlg"
+  },
+  {
+    "mode": "staged",
+    "name": "Synthetic",
+    "status": "Ready · incomplete tail excluded",
+    "parser": "MLG v2 · 320,005 records · CRC validated · local only · incomplete tail excluded",
+    "records": 320005,
+    "recovered": 0,
+    "unrecovered": 0,
+    "tail": true,
+    "importMessages": [
+      "indexed",
+      "validated"
+    ],
+    "loaded": "Synthetic.mlg"
+  },
+  {
+    "mode": "fallback",
+    "name": "CHDL",
+    "status": "Ready · 1 unrecovered CRC record",
+    "parser": "MLG v2 · 69,566 records · CRC checked · 1 unrecovered CRC record · local only",
+    "records": 69566,
+    "recovered": 9,
+    "unrecovered": 1,
+    "tail": false,
+    "importMessages": [],
+    "loaded": "CHDL.mlg"
+  },
+  {
+    "mode": "fallback",
+    "name": "Oct25",
+    "status": "Ready · 28 unrecovered CRC records · incomplete tail excluded",
+    "parser": "MLG v2 · 159,022 records · CRC checked · 28 unrecovered CRC records · local only · incomplete tail excluded",
+    "records": 159022,
+    "recovered": 701,
+    "unrecovered": 28,
+    "tail": true,
+    "importMessages": [],
+    "loaded": "Oct25.mlg"
+  },
+  {
+    "mode": "fallback",
+    "name": "Synthetic",
+    "status": "Ready · incomplete tail excluded",
+    "parser": "MLG v2 · 320,005 records · CRC validated · local only · incomplete tail excluded",
+    "records": 320005,
+    "recovered": 0,
+    "unrecovered": 0,
+    "tail": true,
+    "importMessages": [],
+    "loaded": "Synthetic.mlg"
+  }
+]
