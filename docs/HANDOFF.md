@@ -2,6 +2,22 @@
 
 Updated 2026-10-26. This is the **current continuation index**, not an independent runtime specification. Full prior handoff content was preserved in [the October archive](handoffs/ARCHIVE_THROUGH_2026-10-26.md).
 
+## VE Analyzer UI continuation — 2026-12-29
+
+This section preserves the latest chat-reported work for continuation, not a verified production release. The previously reported branch `ui/ve-analyzer-v50-reconcile` could not be resolved on GitHub during this handoff refresh (404). The branch search returned `ui/ve-analyzer-v50-port`, which has an older handoff; do not assume it is equivalent. Last chat-reported reconcile commit: `a2266d6175fd41da705c057d200fa1b3abe9f263`; full Web CI was reported passed in that chat, not independently revalidated here. Locate the actual current checkout/commit and compare with main before continuing. Do not recreate or merge a branch from this report alone.
+
+Latest user feedback and reported corrections:
+- In side-by-side mode, Target selector, split/layout control and Cell Evidence/info control belong in the Target header, at the same right-edge location as in single-table mode. VE editing toolbar and Result View stay on VE side.
+- Advanced, Exclusions and Lambda Delay pop-out triggers must toggle closed on second click; direct switching between Advanced and Exclusions remains supported.
+- Lambda Delay apparent preselection was measured/interpolated evidence styling (blue/amber outlines), not selection. Reported correction uses bottom-edge accents instead; preserve actual selection outline and missing-value dashes.
+- Reported browser regressions cover second-click toggles and Target-header placement. Manual user acceptance of these latest corrections remains outstanding.
+- Earlier UI requirements to preserve/check: distinct heatmap shades, readable changed-value blue/red text with dark glyph outline, fixed unique state markers, persistent edit-toolbar placement (disable unavailable actions rather than misleading edits), functional info/target controls, and eventual reviewed MSQ/shim save workflow. Verify actual implementation and existing MSQ capabilities before adding duplicate functionality.
+- Brush performance remains deferred until UI acceptance. Do not alter analysis mathematics or ECU write behavior as part of visual cleanup.
+
+User screenshot reference: local Vite, 32×32 VE and AFR target tables, log `2026-07-14_22.07.05.mlg`, 320,458 records, eight unrecovered CRC records. Lambda Delay screenshot showed 13 measured, seven interpolated, 44 insufficient cells; these are screenshot-specific observations, not validation of numerical delay accuracy.
+
+Next: resolve branch/commit discrepancy, inspect current code and tests, then obtain manual acceptance of the three UI corrections before further work. Preserve main runtime authority and do not merge without explicit scope.
+
 ## Authority and change safety
 
 **The code at current `main` takes priority over documentation**, including this file, older source-code branches, proposals, reference HTML, and local/unpublished reports. Verify the actual implementation before interpreting a feature as present or absent. When documents disagree with code, record the discrepancy and update documentation; do **not** modify working runtime code merely to conform to stale documentation. A proposed code correction requires independent reproduction, justification and explicit scope.
