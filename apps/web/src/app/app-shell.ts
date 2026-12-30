@@ -1629,7 +1629,18 @@ export function mountAppShell(root: HTMLElement): void {
 
   const detachRecordedSource = (): void => {
     const source = currentRawLog?.summary.source;
-    if (!source || source.format === 'TS-SHIM') return;
+    if (!source) {
+      if (activeSourceLoad) {
+        finishSourceLoad(activeSourceLoad, 'cancelled');
+        activeStagedImport?.cancel();
+        activeStagedImport = undefined;
+        setSourceLoadState(openButton, 'idle', 'No recorded log loaded.');
+        appStatus.textContent = 'Recording import cancelled';
+        parserStatus.textContent = 'LOG-MLG · no recorded log loaded';
+      }
+      return;
+    }
+    if (source.format === 'TS-SHIM') return;
 
     let saveFailure: string | undefined;
     if (workspaceSaveTimer !== undefined) {
@@ -2020,7 +2031,7 @@ export function mountAppShell(root: HTMLElement): void {
             parserStatus.textContent = `LOG-${format} · worker fallback`;
           }
         }
-        const parsed = completeRecordingImport(stagedResult?.finalized ?? await importMlgFile(input.file, input.identity), input);
+        const parsed = completeRecordingImport(stagedResult?.finalized ?? await importMlgFile(input.file, input.identity, input.etl ? preparation.signal : undefined), input);
         if (activeSourceLoad !== operation) return;
         await recordFullLoad(file, parsed, operation, stagedResult, input.etl?.preparationMs);
         if (activeSourceLoad !== operation) return;

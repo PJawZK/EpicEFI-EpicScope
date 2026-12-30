@@ -15,7 +15,7 @@ export function prepareIdleComparisonFile(file:File):IdleComparisonImportJob{
     const input = await prepareRecordingFile(file, controller.signal, identity);
     controller.signal.throwIfAborted();
     if (!supportsStagedMlgWorker()) {
-      return completeRecordingImport(await importMlgFile(input.file, input.identity), input);
+      return completeRecordingImport(await importMlgFile(input.file, input.identity, input.etl ? controller.signal : undefined), input);
     }
     handle = importMlgFileStaged(input.file, [], input.identity);
     await handle.indexed;

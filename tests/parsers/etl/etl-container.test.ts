@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {decodeEtlContainer} from '../../../core/parsers/etl/etl-container';
+import {decodeEtlContainer, streamEtlContainer} from '../../../core/parsers/etl/etl-container';
 import {completeRecordingImport, prepareRecordingFile} from '../../../apps/web/src/adapters/recording-file-input';
 import {importMlgFile} from '../../../apps/web/src/adapters/mlg-file-import';
 import {recordedTimeMlg} from '../../fixtures/recorded-time-mlg';
@@ -16,6 +16,29 @@ describe('EpicTuner ETL', () => {
     const result = await decodeEtlContainer(bytes);
     expect(result).toMatchObject({decodedBytes:payload.length, frameCount:2, checkedFrames:1});
     expect(new Uint8Array(await new Blob(result.chunks).arrayBuffer())).toEqual(payload);
+  });
+
+  it('backpressures multi-batch decoding and observes cancellation between writes', async () => {
+    const payload = new Uint8Array(21 * 128 * 1024);
+    payload.set(recordedTimeMlg(4, i => i));
+    for (let i = 256; i < payload.length; i++) payload[i] = i >>> 8;
+    const frame = await etlFrame(payload);
+    const batches: Uint8Array<ArrayBuffer>[] = [];
+    const metrics = await streamEtlContainer(frame, async bytes => {
+      await Promise.resolve();
+      batches.push(bytes.slice());
+    });
+    expect(batches.map(batch => batch.length)).toEqual([16 * 128 * 1024, 5 * 128 * 1024]);
+    const decoded = new Uint8Array(await new Blob(batches).arrayBuffer());
+    expect(decoded.length === payload.length && decoded.every((byte, i) => byte === payload[i])).toBe(true);
+    expect(metrics).toMatchObject({decodedBytes:payload.length, checkedFrames:1});
+    const controller = new AbortController();
+    let writes = 0;
+    await expect(streamEtlContainer(frame, () => {
+      writes++;
+      controller.abort();
+    }, controller.signal)).rejects.toMatchObject({name:'AbortError'});
+    expect(writes).toBe(1);
   });
 
   it('rejects truncated frames, a bad checksum, foreign containers and unsupported payload versions', async () => {

@@ -3,7 +3,8 @@ import xxhash from 'xxhash-wasm';
 import { MLG_MAGIC } from '../mlg/mlg-format';
 
 export const ETL_MAX_INPUT_BYTES = 128 * 1024 * 1024;
-const MAX_PAYLOAD_BYTES = 512 * 1024 * 1024;
+const MAX_MEMORY_PAYLOAD_BYTES = 32 * 1024 * 1024;
+const BLOCKS_PER_FEED = 16;
 const MAX_WINDOW_BYTES = 64 * 1024 * 1024;
 const ZSTD_MAGIC = 0xfd2fb528;
 const MAX_BLOCK_BYTES = 128 * 1024;
@@ -12,6 +13,7 @@ interface Frame {
   readonly end: number;
   readonly contentSize: number | undefined;
   readonly checksum: number | undefined;
+  readonly feedEnds: readonly number[];
 }
 
 function readFrame(data: DataView, start: number): Frame {
@@ -55,9 +57,11 @@ function readFrame(data: DataView, start: number): Frame {
   if ((windowSize ?? contentSize ?? 0) > MAX_WINDOW_BYTES) {
     throw new Error('ETL frame exceeds the 64 MiB decoder window limit.');
   }
-  if (contentSize !== undefined && contentSize > MAX_PAYLOAD_BYTES) {
-    throw new Error('ETL frame exceeds the 512 MiB decoded recording limit.');
+  if (contentSize !== undefined && !Number.isSafeInteger(contentSize)) {
+    throw new Error('ETL frame declares an unsafe decoded size.');
   }
+  const feedEnds: number[] = [];
+  let blocks = 0;
   let last: boolean;
   do {
     requireBytes(3);
@@ -70,59 +74,73 @@ function readFrame(data: DataView, start: number): Frame {
     const stored = type === 1 ? 1 : size;
     requireBytes(stored);
     offset += stored;
+    if (++blocks % BLOCKS_PER_FEED === 0 && !last) feedEnds.push(offset);
   } while (!last);
   const hasChecksum = (descriptor & 0x04) !== 0;
   requireBytes(hasChecksum ? 4 : 0);
-  return {end: offset + (hasChecksum ? 4 : 0), contentSize, checksum: hasChecksum ? data.getUint32(offset, true) : undefined};
+  const end = offset + (hasChecksum ? 4 : 0);
+  feedEnds.push(end);
+  return {end, contentSize, checksum: hasChecksum ? data.getUint32(offset, true) : undefined, feedEnds};
 }
 
-export interface DecodedEtlContainer {
-  readonly chunks: Uint8Array<ArrayBuffer>[];
+export interface EtlDecodeMetrics {
   readonly decodedBytes: number;
   readonly frameCount: number;
   readonly checkedFrames: number;
 }
 
-export async function decodeEtlContainer(
+/** Drain each bounded batch before feeding another set of compressed blocks. */
+export async function streamEtlContainer(
   bytes: Uint8Array,
+  write: (chunk: Uint8Array<ArrayBuffer>) => void | Promise<void>,
   signal?: AbortSignal,
-): Promise<DecodedEtlContainer> {
+): Promise<EtlDecodeMetrics> {
   signal?.throwIfAborted();
   if (bytes.length > ETL_MAX_INPUT_BYTES) throw new Error('ETL exceeds the 128 MiB compressed recording limit.');
   if (bytes.length === 0) throw new Error('ETL recording is empty.');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  const identity = new Uint8Array(8);
+  let identityBytes = 0;
   const {create64} = await xxhash();
   let decodedBytes = 0;
   let frameCount = 0;
   let checkedFrames = 0;
+  let nextYield = performance.now() + 16;
   for (let start = 0; start < bytes.length;) {
     signal?.throwIfAborted();
     const frame = readFrame(view, start);
-    if (frame.contentSize !== undefined && decodedBytes + frame.contentSize > MAX_PAYLOAD_BYTES) {
-      throw new Error('ETL exceeds the 512 MiB decoded recording limit.');
-    }
     const hash = frame.checksum === undefined ? undefined : create64();
     const before = decodedBytes;
+    const batch = new Uint8Array(BLOCKS_PER_FEED * MAX_BLOCK_BYTES);
+    let used = 0;
     const decoder = new Decompress(chunk => {
-      if (!chunk.byteLength) return;
-      decodedBytes += chunk.byteLength;
-      if (decodedBytes > MAX_PAYLOAD_BYTES) throw new Error('ETL exceeds the 512 MiB decoded recording limit.');
-      hash?.update(chunk);
-      chunks.push(Uint8Array.from(chunk));
-    });
-    try {
-      const feedSize = 1024 * 1024;
-      for (let offset = start; offset < frame.end; offset += feedSize) {
-        signal?.throwIfAborted();
-        const end = Math.min(offset + feedSize, frame.end);
-        decoder.push(bytes.subarray(offset, end), end === frame.end);
-        // Fallback decoding yields between input blocks so replacement can abort.
-        if (signal && end < frame.end) await new Promise(resolve => setTimeout(resolve, 0));
+      if (chunk.byteLength > MAX_BLOCK_BYTES || used + chunk.byteLength > batch.byteLength) {
+        throw new Error('Invalid ETL Zstandard decoded block size.');
       }
-    } catch (error) {
-      if (signal?.aborted) signal.throwIfAborted();
-      throw new Error(`ETL frame ${frameCount + 1} could not be decoded: ${error instanceof Error ? error.message : String(error)}`);
+      const prefix = chunk.subarray(0, identity.length - identityBytes);
+      identity.set(prefix, identityBytes);
+      identityBytes += prefix.length;
+      decodedBytes += chunk.byteLength;
+      if (!Number.isSafeInteger(decodedBytes)) throw new Error('ETL decoded size exceeds safe file offsets.');
+      hash?.update(chunk);
+      batch.set(chunk, used);
+      used += chunk.byteLength;
+    });
+    let offset = start;
+    for (const end of frame.feedEnds) {
+      signal?.throwIfAborted();
+      try {
+        decoder.push(bytes.subarray(offset, end), end === frame.end);
+      } catch (error) {
+        throw new Error(`ETL frame ${frameCount + 1} could not be decoded: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (used) await write(batch.subarray(0, used));
+      used = 0;
+      offset = end;
+      if (signal && performance.now() >= nextYield) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        nextYield = performance.now() + 16;
+      }
     }
     if (frame.contentSize !== undefined && decodedBytes - before !== frame.contentSize) {
       throw new Error(`ETL frame ${frameCount + 1} decoded to an unexpected byte count.`);
@@ -137,18 +155,24 @@ export async function decodeEtlContainer(
     start = frame.end;
   }
 
-  const identity = new Uint8Array(8);
-  let length = 0;
-  for (const chunk of chunks) {
-    const prefix = chunk.subarray(0, identity.length - length);
-    identity.set(prefix, length);
-    length += prefix.length;
-    if (length === identity.length) break;
-  }
-  if (length < identity.length || !MLG_MAGIC.every((byte, index) => byte === identity[index])) {
+  signal?.throwIfAborted();
+  if (identityBytes < identity.length || !MLG_MAGIC.every((byte, index) => byte === identity[index])) {
     throw new Error('Unsupported ETL payload. Expected an MLVLG recording.');
   }
   const version = new DataView(identity.buffer).getUint16(6);
   if (version !== 2) throw new Error(`Unsupported ETL payload version ${version}. Expected MLVLG v2.`);
-  return {chunks, decodedBytes, frameCount, checkedFrames};
+  return {decodedBytes, frameCount, checkedFrames};
+}
+
+export async function decodeEtlContainer(bytes: Uint8Array, signal?: AbortSignal) {
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let retainedBytes = 0;
+  const metrics = await streamEtlContainer(bytes, chunk => {
+    retainedBytes += chunk.byteLength;
+    if (retainedBytes > MAX_MEMORY_PAYLOAD_BYTES) {
+      throw new Error('Large ETL import requires writable browser storage (OPFS). The in-memory fallback is limited to 32 MiB decoded.');
+    }
+    chunks.push(chunk.slice());
+  }, signal);
+  return {...metrics, chunks};
 }

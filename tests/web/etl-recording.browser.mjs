@@ -33,6 +33,24 @@ export async function runEtlRecordingChecks() {
   await wait(() => state() === 'issue', 'Truncated ETL did not report failure');
   check(name() === 'etl-browser-proof.etl', 'Rejected ETL replacement preserves the accepted recording');
 
+  const root = await navigator.storage.getDirectory();
+  const cache = await root.getDirectoryHandle('epicscope-etl-decoded-v1');
+  const orphanKey = '0'.repeat(64);
+  const orphan = await cache.getDirectoryHandle(orphanKey, {create:true});
+  await orphan.getFileHandle('recording.mlvlg', {create:true});
+  await orphan.getFileHandle('complete.json', {create:true});
+  const badChecksum = bytes.slice();
+  badChecksum[badChecksum.length - 1] ^= 1;
+  select(new File([badChecksum], 'etl-bad-checksum.etl'));
+  await wait(() => state() === 'issue' && document.querySelector('.open-log').title.includes('content checksum'),
+    'Late frame checksum failure was not rejected');
+  const hex = buffer => [...new Uint8Array(buffer)].map(value => value.toString(16).padStart(2, '0')).join('');
+  const badKey = hex(await crypto.subtle.digest('SHA-256', badChecksum));
+  const keys = [];
+  for await (const key of cache.keys()) keys.push(key);
+  check(!keys.includes(badKey), 'Rejected frame leaves no partial OPFS recording');
+  check(!keys.includes(orphanKey), 'An interrupted manifest write is collected on the next import');
+
   document.querySelector('[data-action=start]').click();
   document.querySelector('.timeline-set-a').click();
   document.querySelector('[data-action=end]').click();
@@ -60,6 +78,8 @@ export async function runEtlRecordingChecks() {
   check(b.summary.source.format === 'MLG' && b.summary.timeRange.endMs === 7750
     && name() === 'etl-browser-proof.etl', 'Independent MLG B retains its own clock alongside ETL A');
   const etlB = await prepareIdleComparisonFile(new File([bytes], 'independent-b.etl')).ready;
+  check(etlB.summary.diagnostics.some(d => d.code === 'etl-container' && d.message.includes('decoded storage reused')),
+    'Independent ETL B reuses the validated backing file by compressed digest');
   const column = await etlB.channelData.readChannelRange('mlg:0', 0, 48);
   check(etlB.summary.source.format === 'ETL' && b.summary.source.id !== etlB.summary.source.id
     && column.values[47] === 5.875, 'Independent ETL B retains its own identity and exposes selective values');

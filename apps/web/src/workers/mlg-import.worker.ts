@@ -7,6 +7,8 @@ import { parseMlgHeader } from '../../../../core/parsers/mlg/mlg-header';
 import type { MlgHeader } from '../../../../core/parsers/mlg/mlg-format';
 import {
   calculateMlgRecordChecksum,
+  ETL_MAX_INDEXED_BLOCKS,
+  assertMlgIndexCapacity,
   classifyMlgRetryDiagnostics,
   scanMlgRecords,
 } from '../../../../core/parsers/mlg/mlg-records';
@@ -452,6 +454,9 @@ scope.onmessage = (event): void => {
       const fixedRecordCount = blockLength > 0 && (importRequest.file.size - headerResult.header.dataBeginIndex) % blockLength === 0
         ? (importRequest.file.size - headerResult.header.dataBeginIndex) / blockLength
         : 0;
+      const usesDecodedEtl = importRequest.sourceIdentity.format === 'ETL';
+      const maxIndexedBlocks = usesDecodedEtl ? ETL_MAX_INDEXED_BLOCKS : undefined;
+      assertMlgIndexCapacity(fixedRecordCount, maxIndexedBlocks);
       const fieldOffsets = new Uint32Array(headerResult.fields.length);
       let fieldOffset = 0;
       headerResult.fields.forEach((field, index) => { fieldOffsets[index] = fieldOffset; fieldOffset += field.widthBytes; });
@@ -476,6 +481,7 @@ scope.onmessage = (event): void => {
         headerResult.header,
         {
           validateCrc: false,
+          ...(maxIndexedBlocks === undefined ? {} : {maxIndexedBlocks}),
           incompleteTail: 'retain-complete-records',
           ...timeCapture.options,
           ...(capturedPriority.length > 0 ? {
@@ -590,13 +596,14 @@ scope.onmessage = (event): void => {
       validationStartResolver = undefined;
 
       const sidecarPlan = planMlgColumnStripes(headerResult.fields);
-      const existingSidecar = await findCompleteMlgColumnSidecar(
+      // ETL already has a decoded OPFS backing file. Avoid duplicating it in a full column sidecar.
+      const existingSidecar = usesDecodedEtl ? undefined : await findCompleteMlgColumnSidecar(
         importRequest.sourceIdentity.id,
         scanResult.records.offsets.length,
         headerResult.fields.length,
         sidecarPlan.fieldPayloadBytes,
       );
-      let sidecarBuilder = existingSidecar
+      let sidecarBuilder = usesDecodedEtl || existingSidecar
         ? undefined
         : await createMlgColumnSidecarBuilder(
             importRequest.sourceIdentity.id,

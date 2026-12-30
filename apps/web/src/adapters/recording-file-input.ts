@@ -27,12 +27,12 @@ function expandInWorker(file: File, signal: AbortSignal): Promise<EtlFilePayload
       worker.terminate();
     };
     const abort = (): void => {
-      dispose();
-      reject(signal.reason);
+      worker.postMessage({type:'cancel'});
     };
     worker.onmessage = ({data}: MessageEvent<EtlWorkerResult>) => {
       dispose();
-      if (data.type === 'expanded') resolve(data.result);
+      if (signal.aborted) reject(signal.reason);
+      else if (data.type === 'expanded') resolve(data.result);
       else reject(new InvalidEtlError(data.message));
     };
     worker.onerror = event => {
@@ -46,7 +46,7 @@ function expandInWorker(file: File, signal: AbortSignal): Promise<EtlFilePayload
     };
     signal.addEventListener('abort', abort, {once: true});
     try {
-      worker.postMessage(file);
+      worker.postMessage({type:'expand', file});
     } catch (error) {
       dispose();
       reject(error);
@@ -89,7 +89,7 @@ export async function prepareRecordingFile(
         code: 'etl-container',
         severity: checksummed ? 'info' : 'warning',
         recoverable: true,
-        message: `EpicTuner ETL · Zstandard / MLVLG v2 · ${file.size} compressed bytes, ${payload.decodedBytes} decoded bytes · ${payload.checkedFrames} of ${payload.frameCount} frame content checksums verified. Firmware and tune association unavailable from the container.`,
+        message: `EpicTuner ETL · Zstandard / MLVLG v2 · ${file.size} compressed bytes, ${payload.decodedBytes} decoded bytes · ${payload.checkedFrames} of ${payload.frameCount} frame content checksums verified · decoded storage ${payload.storage}. Firmware and tune association unavailable from the container.`,
       },
     },
   };
