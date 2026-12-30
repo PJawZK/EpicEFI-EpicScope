@@ -42,6 +42,7 @@ export async function runAcceptance({ call, evaluate, file, wait, fixture, modul
    await record(`responsive-markers-${deviceScaleFactor}.json`, await evaluate(`(async()=>{const m=await import('${moduleBase}source-integrity-marker.browser.mjs');return m.runResponsiveMarkerChecks();})()`,60000));
  }
  await call('Emulation.setDeviceMetricsOverride',{width:1366,height:900,deviceScaleFactor:1,mobile:false});
+ await record('etl-recording.json', await evaluate(`(async()=>{const m=await import('${moduleBase}etl-recording.browser.mjs');return m.runEtlRecordingChecks();})()`,60000));
  await step('INI',async()=>{await file('input[accept=".ini,text/plain"]',fixture('navigation.ini'));await wait('document.querySelector(".load-ini").dataset.loadState==="success"');});
  await step('MSQ',async()=>{await file('input[accept^=".msq"]',fixture('audit.msq'));await wait('document.querySelector(".load-msq").dataset.loadState==="success"');});
  await step('MLG',async()=>{await file('input[accept^=".mlg"]',fixture('navigation.mlg'));await wait(mode === 'staged' ? 'document.querySelector(".parser-status").textContent.includes("CRC validated")' : 'document.querySelector(".open-log").dataset.loadState==="success"');});

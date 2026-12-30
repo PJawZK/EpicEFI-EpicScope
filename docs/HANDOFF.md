@@ -2,6 +2,10 @@
 
 Recovery validation updated 2026-12-30. The production baseline below remains historical. This is the **current continuation index**. Full prior handoff content was preserved in [the October archive](handoffs/ARCHIVE_THROUGH_2026-10-26.md).
 
+## EpicTuner ETL development
+
+The ETL preview branch starts at production integration commit `23685d7`. It supports the observed EpicTuner 1.0.12 Zstandard/MLVLG v2 recording with admitted recorded Time. The two requested originals are still needed for field-format and numerical acceptance. See the [ETL evidence, limits, and acceptance checklist](reference/epictuner-etl/VALIDATION.md).
+
 ## Integration baseline for native ETL
 
 The recovery and Idle Analyzer integration carries forward approved recovery commit `10f5360` and its Idle Analyzer ancestor `ea2da15`. The merge also preserves main's separate VE provenance handoff at `20791b6`. This is the baseline for ETL work.

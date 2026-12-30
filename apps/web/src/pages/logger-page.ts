@@ -1,3 +1,4 @@
+import { isFileRecordingFormat } from '../../../../core/log-model/log-types';
 import {projectChannelUnavailable} from '../../../../core/parsers/mlg/mlg-continuity';
 import { sourceIntegrityMarkersFromDiagnostics, type DiagnosticMarkerPlacement, type SourceIntegrityMarker } from '../app/source-integrity-markers';
 import { createOwnerEvidence } from '../observability/producers/owner';
@@ -576,7 +577,7 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
     collectAvailability();
   };
   const collectAvailability=():void=>{
-    if(integritySource?.format!=='MLG' || !integrityDiagnostics || !channelDataSource || integrityDiagnostics.some(d=>d.code==='mlg-crc-validation-pending'||d.code==='mlg-crc-validation-failed'))return;
+    if(!isFileRecordingFormat(integritySource?.format) || !integrityDiagnostics || !channelDataSource || integrityDiagnostics.some(d=>d.code==='mlg-crc-validation-pending'||d.code==='mlg-crc-validation-failed'))return;
     let changed=false;
     for(const runtime of paneRuntimes) for(const trace of runtime.graph.getOverviewTraces()){
       if(availabilityDiagnostics.has(trace.channelId)||trace.range.startSampleIndex!==0||trace.range.values.length!==channelDataSource.sampleCount)continue;
