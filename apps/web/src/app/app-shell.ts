@@ -855,22 +855,25 @@ export function mountAppShell(root: HTMLElement): void {
     if (workspaceSaveTimer !== undefined) window.clearTimeout(workspaceSaveTimer);
     workspaceSaveTimer = window.setTimeout(() => {
       workspaceSaveTimer = undefined;
-      if (!activeWorkspaceSource || workspacePersistenceBlocked) return;
-      try {
-        workspaceStorage.save(activeWorkspaceSource, captureWorkspaceState());
-        setPersistenceStatus(
-          `Workspace structure saved · log view saved for ${activeWorkspaceSource.displayName}.`,
-        );
-        forgetWorkspaceButton.disabled = false;
-      } catch (error) {
-        workspacePersistenceBlocked = true;
-        setPersistenceStatus(
-          error instanceof Error
-            ? `Log-specific save unavailable: ${error.message}`
-            : 'Log-specific save unavailable.',
-        );
+      const failure = persistActiveLogWorkspace();
+      if (failure) setPersistenceStatus(failure);
+      else if (activeWorkspaceSource) {
+        setPersistenceStatus(`Workspace structure saved · log view saved for ${activeWorkspaceSource.displayName}.`);
       }
     }, 250);
+  };
+
+  const persistActiveLogWorkspace = (): string | undefined => {
+    if (!activeWorkspaceSource || workspacePersistenceBlocked) return;
+    try {
+      workspaceStorage.save(activeWorkspaceSource, captureWorkspaceState());
+      forgetWorkspaceButton.disabled = false;
+    } catch (error) {
+      workspacePersistenceBlocked = true;
+      return error instanceof Error
+        ? `Log-specific save unavailable: ${error.message}`
+        : 'Log-specific save unavailable.';
+    }
   };
 
   const loadPersistedWorkspace = async (source: LogSourceIdentity): Promise<boolean> => {
@@ -1628,9 +1631,11 @@ export function mountAppShell(root: HTMLElement): void {
     const source = currentRawLog?.summary.source;
     if (!source || source.format === 'TS-SHIM') return;
 
+    let saveFailure: string | undefined;
     if (workspaceSaveTimer !== undefined) {
       window.clearTimeout(workspaceSaveTimer);
       workspaceSaveTimer = undefined;
+      saveFailure = persistActiveLogWorkspace();
     }
     if (activeSourceLoad) finishSourceLoad(activeSourceLoad, 'cancelled');
     activeStagedImport?.cancel();
@@ -1640,11 +1645,9 @@ export function mountAppShell(root: HTMLElement): void {
       applicationWorkspaceStorage.save(captureWorkspaceState());
       applicationWorkspacePersistenceBlocked = false;
     } catch (error) {
-      setPersistenceStatus(
-        error instanceof Error
-          ? `Recorded log unloaded, but reusable workspace could not be saved: ${error.message}`
-          : 'Recorded log unloaded, but reusable workspace could not be saved.',
-      );
+      saveFailure ??= error instanceof Error
+        ? `Recorded log unloaded, but reusable workspace could not be saved: ${error.message}`
+        : 'Recorded log unloaded, but reusable workspace could not be saved.';
     }
 
     currentRawLog = undefined;
@@ -1678,7 +1681,7 @@ export function mountAppShell(root: HTMLElement): void {
         ? `INI · ${activeIniCatalog.entries.length.toLocaleString()} catalog channels · no recorded log`
         : 'LOG-MLG · no recorded log loaded';
     publishAnalysisInputs();
-    setPersistenceStatus('Recorded log released · INI, MSQ, reusable workspace and runtime diagnostics retained.');
+    setPersistenceStatus(saveFailure ?? 'Recorded log released · INI, MSQ, reusable workspace and runtime diagnostics retained.');
     resetWorkspaceHistory();
   };
 

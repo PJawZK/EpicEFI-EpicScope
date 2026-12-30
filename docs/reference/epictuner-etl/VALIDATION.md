@@ -20,13 +20,22 @@ Expansion normally runs in a worker. Worker-disabled browsers can expand through
 
 The Logger, channel catalog, Histogram/scatter, VE, Idle, and saved ranges consume the existing shared source and canonical time index. Analyses still require their normal channel coverage and tune inputs. The application's existing Idle comparison constraints remain in force. A/B markers in Logger denote positions in its active source. Independent recordings are loaded in Idle's comparison workflow, which accepts mixed MLG/ETL and keeps each clock separate.
 
+## Original recording investigation
+
+The two private Drive originals match the supplied manifest's exact sizes and SHA-256 values. Both start with the same checksum-enabled, dictionary-free Zstandard header as the simulator, with a 2 MiB window and no declared decoded size. The independent `zstd` decoder returned a corruption error for each original. The first structurally invalid block headers were at the offsets below. A complete final frame and its advertised checksum could not be verified.
+
+| Recording | Compressed bytes | Invalid compressed block offset | Decoded prefix channels | Row stride |
+| --- | ---: | ---: | ---: | ---: |
+| December 27 | 45,142,391 | 8,388,946 | 2,627 | 10,513 bytes |
+| December 28 | 109,925,474 | 99,256,937 | 2,563 | 10,257 bytes |
+
+The independently decoded leading bytes contain `MLVLG` v2 headers and `EpicTuner Datalog` metadata. The December 27 descriptors contain 1,693 Int32 and 934 Float32 channels. The December 28 descriptors contain 1,667 Int32 and 896 Float32 channels. Both have `Time` in seconds (Float32), `RPM` in RPM (Int32), and `MAP` in kPa (Float32). An eight-row prefix check passed every inner row checksum in each file. Time began at zero and reached 0.203581 s and 0.004529 s respectively in those checks. This is prefix evidence only. Full record counts, duration, clock authority, and per-channel numerical results remain unverified.
+
+Production import rejects both originals before admitting a source and retains the previously accepted recording. No EpicTuner CSV reference for either original was available in the private fixture folder. The valid simulator recording still supports the successful import and cache controls. No parser compatibility change is supported by this evidence. The standard decoder errors and the missing frame checksum prevent using partial decompression as an authoritative recording.
+
 ## Regression evidence and manual acceptance
 
-- GitHub Actions passed all 1,231 unit tests, typecheck, and the production and preview builds. Dedicated Chromium tests passed six checks per importer mode, covering native ETL open, malformed replacement, unload, reopen, and mixed-format source ownership.
-- Nine additional production-bundle Chromium checks used the actual simulator ETL. Both importer modes loaded all 716 rows, exported the ETL frame and clock evidence in native Diagnostics ZIPs, restored a saved A/B range after source unload, and published channels to Histogram and Scatter. The staged mode reused the OPFS sidecar on reopen.
-- The shared workspace owner waits 250 ms before persisting a source-specific view. Unloading inside that interval can discard the pending saved-range write. The successful reopen checks waited for the source-specific state to reach storage before unload.
-- SHA-256 matched the private manifest for all three MLG ZIP archives and their three expanded recordings. The tune-free audit exactly matched the previous structured result, including row counts of 69,566, 159,022, and 93,759. Historical INI/MSQ-dependent numerical acceptance remains deferred.
-- The December 27 and 28 originals were absent from the mounted workspace and authenticated Drive searches. The simulator and synthetic fixtures cover the discovered format, while original ETL variants, original numerical comparisons, and private upload of those originals remain pending.
-- Privately provide both immutable source files and their recorder version. Compare per-file channel definitions, record counts, timestamp range, and decoded representative values with EpicTuner. Probe natural incomplete recordings only if their originals are available.
-- In the preview, load both originals, verify Logger navigation and the channel browser, run supported Histogram/scatter, VE, and Idle analysis with known-compatible inputs, and compare mixed MLG/ETL in both directions. Save and reopen a range, unload and replace a source, and compare the Diagnostics exports and cache reporting. Check unavailable channels and missing tune associations remain explicit.
-- Keep original fixture bytes outside Git. Once authenticated upload is possible, store them in the existing private fixture folder and update its manifest with hashes and replay evidence. Keep ETL off main pending manual acceptance.
+- The unload fix flushes a pending source-specific save before releasing the active recording. The native regression saves an A/B range and unloads in the same JavaScript turn. It failed before the fix and tests restoration on reopen.
+- Thirteen production-browser checks passed. Both modes rejected both originals and preserved the accepted simulator source. The control uses the complete simulator ETL for Diagnostics ZIPs, channel publication to Histogram and Scatter, immediate unload and reopen, and staged OPFS reuse. The synthetic browser cases exercise independent MLG and ETL comparison ownership.
+- Recheck the originals with complete EpicTuner re-exports or the producing EpicTuner version and independent CSV references. Then validate full counts, trusted clock, numerical values, and original-based Logger and analyzer workflows. Historical MLG INI/MSQ-dependent numerical acceptance remains deferred.
+- Keep the recordings outside Git. Keep ETL off main pending manual acceptance.

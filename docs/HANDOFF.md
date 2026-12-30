@@ -4,7 +4,7 @@ Recovery validation updated 2026-12-30. The production baseline below remains hi
 
 ## EpicTuner ETL development
 
-The ETL preview branch starts at production integration commit `23685d7`. It supports the observed EpicTuner 1.0.12 Zstandard/MLVLG v2 recording with admitted recorded Time. The two requested originals are still needed for field-format and numerical acceptance. See the [ETL evidence, limits, and acceptance checklist](reference/epictuner-etl/VALIDATION.md). [Draft PR #470](https://github.com/PJawZK/EpicEFI-EpicScope/pull/470) · [Browser preview](https://pjawzk.github.io/EpicEFI-EpicScope/previews/pr-470/)
+The ETL preview branch starts at production integration commit `23685d7`. It supports the observed EpicTuner 1.0.12 Zstandard/MLVLG v2 recording with admitted recorded Time. Both private Drive originals were SHA-verified. Independent Zstandard decoding failed on both, although their prefixes expose MLVLG v2 metadata. The preview also flushes pending source-specific range saves on unload. Original-file acceptance needs complete EpicTuner re-exports or a vendor reference for the damaged streams. See the [ETL evidence, limits, and acceptance checklist](reference/epictuner-etl/VALIDATION.md). [Draft PR #470](https://github.com/PJawZK/EpicEFI-EpicScope/pull/470) · [Browser preview](https://pjawzk.github.io/EpicEFI-EpicScope/previews/pr-470/)
 
 ## Integration baseline for native ETL
 

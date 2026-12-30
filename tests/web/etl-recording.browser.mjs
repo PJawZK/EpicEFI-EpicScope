@@ -33,6 +33,19 @@ export async function runEtlRecordingChecks() {
   await wait(() => state() === 'issue', 'Truncated ETL did not report failure');
   check(name() === 'etl-browser-proof.etl', 'Rejected ETL replacement preserves the accepted recording');
 
+  document.querySelector('[data-action=start]').click();
+  document.querySelector('.timeline-set-a').click();
+  document.querySelector('[data-action=end]').click();
+  document.querySelector('.timeline-set-b').click();
+  const prompt = window.prompt;
+  try {
+    window.prompt = () => 'Immediate unload range';
+    document.querySelector('.timeline-save-range').click();
+  } finally {
+    window.prompt = prompt;
+  }
+  check([...document.querySelector('.timeline-saved-ranges').options].some(o => o.textContent === 'Immediate unload range'),
+    'New ETL range was saved in the current timeline');
   document.querySelector('#app').dispatchEvent(new Event('epicscope:request-recorded-source-unload', {bubbles:true}));
   await wait(() => name() === 'No log loaded', 'ETL unload did not release the shell source');
   check(name() === 'No log loaded', 'ETL unload clears the accepted source');
@@ -40,6 +53,8 @@ export async function runEtlRecordingChecks() {
   select(new File([bytes], 'etl-browser-proof.etl'));
   await wait(() => name() === 'etl-browser-proof.etl' && state() === 'success', 'ETL reopen did not complete');
   check(name() === 'etl-browser-proof.etl', 'ETL reopens through the native recording input');
+  check([...document.querySelector('.timeline-saved-ranges').options].some(o => o.textContent === 'Immediate unload range'),
+    'ETL range survives unload in the same event turn as Save Range');
   const mlg = new File([recordedTimeMlg(32, i => i / 4)], 'mixed-b.mlg');
   const b = await prepareIdleComparisonFile(mlg).ready;
   check(b.summary.source.format === 'MLG' && b.summary.timeRange.endMs === 7750
