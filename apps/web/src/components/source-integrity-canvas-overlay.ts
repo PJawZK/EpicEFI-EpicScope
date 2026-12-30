@@ -1,15 +1,22 @@
 import {sourceIntegrityDisplayClusters,sourceIntegrityMarkerColor} from '../app/source-integrity-markers';
 import { createOrderedBridgeLookup, trustedNeighborBridge } from './source-integrity-bridges';
 import type { NumericChannelRange } from '../../../../core/log-model/log-types';
-import type { SourceIntegrityMarker } from '../app/source-integrity-markers';
+import type { DiagnosticMarkerPlacement, SourceIntegrityMarker } from '../app/source-integrity-markers';
 
 const MAX_RENDERED_VIEWPORT_SPAN_MS = 120_000;
 const HIT_RADIUS_PX = 12;
 const ICON_RADIUS_PX = 8;
 const BRIDGE_DASH = [3, 4] as const;
 
+const STRIP_LANE_HEIGHT = 18;
+
+interface SourceIntegrityPlacement {
+  readonly markers: readonly SourceIntegrityMarker[];
+  readonly lanes: readonly SourceIntegrityMarker['kind'][];
+  readonly stripHeight: number;
+}
+
 export interface SourceIntegrityOverlayTrace {
-  readonly channelId?:string;
   readonly range: NumericChannelRange;
   readonly color: string;
   readonly valueMin: number;
@@ -25,12 +32,17 @@ export interface SourceIntegrityOverlayDrawContext {
   readonly visibleStartMs: number;
   readonly visibleEndMs: number;
   readonly traces: readonly SourceIntegrityOverlayTrace[];
+  readonly placement: SourceIntegrityPlacement;
   xForTime(timeMs: number): number;
 }
 
 export interface SourceIntegrityCanvasOverlay {
   /** Markers are ordered by source-relative time by the Logger projection. */
   setMarkers(markers: readonly SourceIntegrityMarker[]): void;
+  place(
+    width: number, height: number, startMs: number, endMs: number,
+    channelIds: ReadonlyMap<string, unknown>, rows: number, preference: DiagnosticMarkerPlacement,
+  ): SourceIntegrityPlacement;
   dismissNotice(target: Node): void;
   dispose(): void;
   draw(
@@ -98,16 +110,6 @@ function nearestHit(
   return best;
 }
 
-function markerLowerBound(markers: readonly SourceIntegrityMarker[], timeMs: number): number {
-  let low = 0, high = markers.length;
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
-    if (markers[middle]!.timeMs < timeMs) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
 function yForValue(trace: SourceIntegrityOverlayTrace, value: number): number {
   const span = Math.max(1e-9, trace.valueMax - trace.valueMin);
   const normalized = (value - trace.valueMin) / span;
@@ -120,6 +122,7 @@ export function createSourceIntegrityCanvasOverlay(
 ): SourceIntegrityCanvasOverlay {
   let markers: readonly SourceIntegrityMarker[] = [];
   let disposed = false;
+  let autoStrip = false;
   let hitTargets: readonly MarkerHitTarget[] = [];
 
   const graphRoot = canvas.closest<HTMLElement>('.graph-viewport');
@@ -167,6 +170,27 @@ export function createSourceIntegrityCanvasOverlay(
   canvas.addEventListener('click', onClick);
 
   return {
+    place(width, height, startMs, endMs, channelIds, rows, preference) {
+      hitTargets = [];
+      const visible = disposed || channelIds.size === 0 || !markers.length
+        ? []
+        : sourceIntegrityDisplayClusters(markers, startMs, endMs, width).filter(marker =>
+            marker.kind !== 'channel-unavailable' || channelIds.has(marker.evidence?.channelId ?? ''),
+          );
+      const lanes = [...new Set(visible.map(marker => marker.kind))].sort();
+      const stripHeight = lanes.length * STRIP_LANE_HEIGHT + 4;
+      // Reserving drawing space does not resize the canvas box observed by the
+      // graph. Separate entry and exit thresholds avoid flicker near a boundary.
+      const remaining = height - 12 - stripHeight;
+      if (preference === 'auto' && visible.length > 0) {
+        autoStrip = width >= (autoStrip ? 300 : 340)
+          && remaining >= Math.max(autoStrip ? 152 : 180, rows * (autoStrip ? 36 : 42));
+      }
+      const useStrip = preference === 'auto'
+        ? autoStrip
+        : preference === 'strip' && width >= 32 && remaining >= Math.max(32, rows * 16);
+      return { markers: visible, lanes, stripHeight: useStrip && visible.length > 0 ? stripHeight : 0 };
+    },
     setMarkers(nextMarkers) {
       if (disposed || markers === nextMarkers) return;
       markers = nextMarkers;
@@ -187,18 +211,8 @@ export function createSourceIntegrityCanvasOverlay(
     draw: (context, layout) => {
       hitTargets = [];
       const span = layout.visibleEndMs - layout.visibleStartMs;
-      if (
-        disposed
-        || span <= 0
-        || markers.length === 0
-        || layout.traces.length === 0
-      ) {
-        return;
-      }
-
-      const visibleMarkers=sourceIntegrityDisplayClusters(markers,layout.visibleStartMs,layout.visibleEndMs,layout.width);
-      const start = markerLowerBound(visibleMarkers, layout.visibleStartMs);
-      if (start >= visibleMarkers.length || visibleMarkers[start]!.timeMs > layout.visibleEndMs) return;
+      const { markers: visibleMarkers, lanes, stripHeight } = layout.placement;
+      if (!visibleMarkers.length) return;
       const lookups = layout.traces.map(trace => ({ trace, lookup: createOrderedBridgeLookup(trace.range) }));
 
       const nextTargets: MarkerHitTarget[] = [];
@@ -207,11 +221,14 @@ export function createSourceIntegrityCanvasOverlay(
       context.textAlign = 'center';
       context.textBaseline = 'middle';
 
-      for (let index = start; index < visibleMarkers.length; index += 1) {
-        const marker = visibleMarkers[index]!;
-        if (marker.timeMs > layout.visibleEndMs) break;
-        if (!marker.breaksContinuity && marker.kind!=="channel-unavailable") continue;
-        if(marker.kind==="channel-unavailable" && !layout.traces.some(t=>t.channelId===marker.evidence?.channelId))continue;
+      if (stripHeight > 0) {
+        context.fillStyle = '#102533';
+        context.fillRect(0, 0, layout.width, stripHeight);
+        context.fillStyle = '#294251';
+        context.fillRect(0, stripHeight - 1, layout.width, 1);
+      }
+
+      for (const marker of visibleMarkers) {
         const bridges = [];
         for (const { trace, lookup } of span<=MAX_RENDERED_VIEWPORT_SPAN_MS && (marker.kind==="corrupt-record" || marker.kind==="delivery-loss") ? lookups : []) {
           const bridge = marker.evidence?.timeAnchor === 'trusted-neighbors' && !marker.clusteredEventCount
@@ -247,7 +264,9 @@ export function createSourceIntegrityCanvasOverlay(
           context.fill();
         }
 
-        const markerY = Math.min(
+        const markerY = stripHeight > 0
+          ? 2 + STRIP_LANE_HEIGHT * (lanes.indexOf(marker.kind) + 0.5)
+          : Math.min(
           layout.height - layout.inset - ICON_RADIUS_PX,
           Math.max(layout.inset + ICON_RADIUS_PX, layout.height / 2 + (marker.kind==='timestamp-gap'?-22:marker.kind==='channel-unavailable'?22:0)),
         );

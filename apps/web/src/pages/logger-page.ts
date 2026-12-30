@@ -1,5 +1,5 @@
 import {projectChannelUnavailable} from '../../../../core/parsers/mlg/mlg-continuity';
-import { sourceIntegrityMarkersFromDiagnostics, type SourceIntegrityMarker } from '../app/source-integrity-markers';
+import { sourceIntegrityMarkersFromDiagnostics, type DiagnosticMarkerPlacement, type SourceIntegrityMarker } from '../app/source-integrity-markers';
 import { createOwnerEvidence } from '../observability/producers/owner';
 import type { ObservabilityRecorder } from '../observability/recorder';
 import { recordParserEvidence, type ParserEvidenceContext } from '../observability/producers/parser';
@@ -232,6 +232,8 @@ export interface LoggerPageController {
     options?: { readonly followLatest?: boolean; readonly followWindowMs?: number },
   ): Promise<void>;
   setPlaybackSpeed(speed: number): void;
+  getDiagnosticMarkerPlacement(): DiagnosticMarkerPlacement;
+  setDiagnosticMarkerPlacement(placement: DiagnosticMarkerPlacement): void;
   setHighZoomSamplePointsVisible(visible: boolean): void;
   setTimelineOverviewTracesVisible(visible: boolean): void;
   onChannelPerformance(listener: (performance: LoggerChannelPerformance) => void): void;
@@ -611,6 +613,29 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
     renderIntegrityMarkers();
   });
 
+  const integrityPlacementSelect = document.createElement('select');
+  integrityPlacementSelect.className = 'graph-diagnostic-placement';
+  integrityPlacementSelect.setAttribute('aria-label', 'Diagnostic marker placement');
+  integrityPlacementSelect.title = 'Diagnostic marker placement';
+  integrityPlacementSelect.innerHTML = `
+    <option value="auto">Auto</option>
+    <option value="strip">Strip</option>
+    <option value="inline">Inline</option>
+  `;
+  let integrityPlacement: DiagnosticMarkerPlacement = 'auto';
+  const setDiagnosticMarkerPlacement = (placement: DiagnosticMarkerPlacement): void => {
+    integrityPlacement = placement;
+    integrityPlacementSelect.value = placement;
+    for (const runtime of paneRuntimes) runtime.graph.setDiagnosticMarkerPlacement(placement);
+  };
+  integrityPlacementSelect.addEventListener('change', () => {
+    const placement = integrityPlacementSelect.value;
+    if (placement === 'auto' || placement === 'strip' || placement === 'inline') {
+      setDiagnosticMarkerPlacement(placement);
+      emitWorkspaceMutation();
+    }
+  });
+
   const layoutSelect = document.createElement('select');
   layoutSelect.className = 'graph-layout-select';
   layoutSelect.title = 'Graph workspace layout';
@@ -694,6 +719,7 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
     resetLayoutButton,
     resetChannelsButton,
     integrityToggle,
+    integrityPlacementSelect,
   );
 
   const setShortcutPopoverOpen = (open: boolean): void => {
@@ -2677,6 +2703,8 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
     },
     refreshGrowingLog,
     setPlaybackSpeed: (speed) => { timeline.setPlaybackSpeed(speed); },
+    getDiagnosticMarkerPlacement: () => integrityPlacement,
+    setDiagnosticMarkerPlacement,
     setHighZoomSamplePointsVisible: (visible) => {
       paneRuntimes.forEach((runtime) => runtime.graph.setHighZoomSamplePointsVisible(visible));
     },

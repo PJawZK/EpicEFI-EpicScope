@@ -62,13 +62,13 @@
 }
 
 .graph-corner-readout--names {
-  top: 7px;
+  top: calc(7px + var(--graph-diagnostic-strip, 0px));
   left: 9px;
   justify-items: start;
 }
 
 .graph-corner-readout--now {
-  top: 7px;
+  top: calc(7px + var(--graph-diagnostic-strip, 0px));
   right: 9px;
   width: max-content;
   min-width: 82px;
@@ -133,7 +133,7 @@
 
 .graph-toast {
   position: absolute;
-  top: 42px;
+  top: max(42px, calc(6px + var(--graph-diagnostic-strip, 0px)));
   left: 50%;
   z-index: 12;
   display: flex;
@@ -447,7 +447,7 @@
   color: #d9edf7;
 }
 
-.graph-hover-line { position: absolute; top: 6px; bottom: 6px; border-left: 1px dashed #9ec1d4; pointer-events: none; z-index: 12; }
+.graph-hover-line { position: absolute; top: calc(6px + var(--graph-diagnostic-strip, 0px)); bottom: 6px; border-left: 1px dashed #9ec1d4; pointer-events: none; z-index: 12; }
 .graph-hover-line[hidden] { display: none; }
 .graph-hover-popup { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(340px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: hidden; padding: 9px 11px; border: 1px solid #385064; border-radius: 5px; background: #081722; color: #dce8ef; font: 11px/1.5 sans-serif; pointer-events: none; overflow-wrap: anywhere; }
 .graph-hover-popup strong { display: block; margin-bottom: 4px; }

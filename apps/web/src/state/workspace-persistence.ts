@@ -199,6 +199,8 @@ const isSettingsState = (value: unknown): value is WebSettingsState => {
     isFiniteNumber(state.playbackSpeed)
     && (state.playbackSpeed as number) >= 0.1
     && (state.playbackSpeed as number) <= 8
+    && (state.diagnosticMarkerPlacement === undefined || state.diagnosticMarkerPlacement === 'auto'
+      || state.diagnosticMarkerPlacement === 'strip' || state.diagnosticMarkerPlacement === 'inline')
     && typeof state.highZoomSamplePointsVisible === 'boolean'
     && typeof state.timelineOverviewTracesVisible === 'boolean'
     && typeof state.performanceDiagnosticsVisible === 'boolean'

@@ -810,6 +810,7 @@ export function mountAppShell(root: HTMLElement): void {
     logger: loggerPage.getWorkspaceState(),
     settings: {
       playbackSpeed: Number(playbackSpeed.value),
+      diagnosticMarkerPlacement: loggerPage.getDiagnosticMarkerPlacement(),
       highZoomSamplePointsVisible: samplePoints.checked,
       timelineOverviewTracesVisible: overviewTraces.checked,
       performanceDiagnosticsVisible: performanceVisible.checked,
@@ -967,6 +968,7 @@ export function mountAppShell(root: HTMLElement): void {
       performanceVisible.checked = state.settings.performanceDiagnosticsVisible;
 
       loggerPage.setPlaybackSpeed(state.settings.playbackSpeed);
+      loggerPage.setDiagnosticMarkerPlacement(state.settings.diagnosticMarkerPlacement ?? 'auto');
       loggerPage.setHighZoomSamplePointsVisible(state.settings.highZoomSamplePointsVisible);
       loggerPage.setTimelineOverviewTracesVisible(state.settings.timelineOverviewTracesVisible);
       performanceDiagnostics.element.hidden = !state.settings.performanceDiagnosticsVisible;

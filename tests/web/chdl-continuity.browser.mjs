@@ -11,6 +11,7 @@ const frame=()=>new Promise(r=>requestAnimationFrame(r));
 export async function runChdlContinuityChecks(){
  const checks=[],bytes=chdlClockFixture(),parsed=await parseMlg(new MemoryByteSource(bytes),{id:'clock-browser',format:'MLG',displayName:'clock.mlg',sizeBytes:bytes.length});
  const marker=sourceIntegrityMarkersFromDiagnostics(parsed.summary.diagnostics).find(m=>m.timeMs===6535.27),graph=createGraphViewport(),timeline=createTimelineShell();
+ graph.setDiagnosticMarkerPlacement('inline');
  graph.element.style.cssText='position:fixed;left:0;top:80px;width:800px;height:280px;z-index:99999';timeline.element.style.width='800px';document.body.append(graph.element,timeline.element);
  try{
   const channel=parsed.summary.channels[0],range=await parsed.channelData.readChannelRange(channel.id,0,parsed.channelData.sampleCount);
@@ -22,7 +23,7 @@ export async function runChdlContinuityChecks(){
   timeline.setTimeRange({startMs:0,endMs:9000,durationMs:9000},range.values.length);timeline.setSourceIntegrity([marker]);await frame();const overview=timeline.element.querySelector('.timeline-overview'),o=overview.getBoundingClientRect();overview.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:o.left+6535.27/9000*o.width,clientY:o.top+2}));
   assert(!timeline.element.querySelector('.timeline-integrity-detail').hidden&&timeline.element.querySelector('.timeline-integrity-detail').textContent.includes('original records 23 → 24'),'Overview marker lacks observed evidence');checks.push('overview click exposes the same canonical evidence');
  }finally{graph.clear();graph.disposeSourceIntegrity();graph.element.remove();timeline.element.remove();}
- const logger=createLoggerPage();logger.element.style.cssText='position:fixed;left:0;top:80px;width:800px;height:500px;z-index:99999';document.body.append(logger.element);let reads=0;
+ const logger=createLoggerPage();logger.setDiagnosticMarkerPlacement('inline');logger.element.style.cssText='position:fixed;left:0;top:80px;width:800px;height:500px;z-index:99999';document.body.append(logger.element);let reads=0;
  const source={sampleCount:10,async readChannelRange(){reads++;return {startSampleIndex:0,timeMs:Float64Array.from({length:10},(_,i)=>i*100),values:Float64Array.from({length:10},(_,i)=>i>0&&i<8?NaN:1),validity:new Uint8Array(10).fill(1)};}};
  const id={id:'availability',format:'MLG',displayName:'availability.mlg',sizeBytes:0},channels=[{id:'RPM',sourceName:'RPM',displayName:'RPM',unit:'rpm',valueType:'number'}];
  try{

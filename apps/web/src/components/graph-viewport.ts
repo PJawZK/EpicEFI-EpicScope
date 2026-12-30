@@ -1,5 +1,5 @@
 import {createGraphHoverInspection} from './graph-hover-inspection';
-import type { SourceIntegrityMarker } from '../app/source-integrity-markers';
+import type { DiagnosticMarkerPlacement, SourceIntegrityMarker } from '../app/source-integrity-markers';
 import type {
   ChannelDefinition,
   LogTimeRange,
@@ -21,7 +21,7 @@ import {
   buildViewportEnvelopeBreaks,
   rawRepresentativePoints,
 } from '../../../../core/timeline/viewport-series';
-import { createSourceIntegrityCanvasOverlay } from './source-integrity-canvas-overlay';
+import { createSourceIntegrityCanvasOverlay, type SourceIntegrityOverlayTrace } from './source-integrity-canvas-overlay';
 
 const MAX_ACTIVE_TRACES = 8;
 const TRACE_COLORS = ['#42a5f5', '#26c6a3', '#f0b44d', '#c98cff', '#ef6c75', '#70d6ff', '#b8d95a', '#ff8c42'] as const;
@@ -148,6 +148,7 @@ export interface GraphPreloadedActivationResult {
 export type GraphViewportDisplayMode = 'overlay' | 'stacked';
 
 export interface GraphViewportController {
+  setDiagnosticMarkerPlacement(placement: DiagnosticMarkerPlacement): void;
   setSourceIntegrity(source: NumericChannelDataSource, markers: readonly SourceIntegrityMarker[]): void;
   dismissSourceIntegrityNotice(target: Node): void;
   disposeSourceIntegrity(): void;
@@ -332,6 +333,7 @@ export function createGraphViewport(): GraphViewportController {
   const hoverInspection=createGraphHoverInspection(root,canvas,()=>({viewport,traces:[...activeTraces.values()]}));
 
   const sourceIntegrityOverlay = createSourceIntegrityCanvasOverlay(canvas, showToast);
+  let diagnosticMarkerPlacement: DiagnosticMarkerPlacement = 'auto';
   let sourceIntegrityDisposed = false;
 
   const emitCursorValues = (): void => {
@@ -451,7 +453,6 @@ export function createGraphViewport(): GraphViewportController {
 
     const inset = 6;
     const plotWidth = Math.max(1, width - inset * 2);
-    const plotHeight = Math.max(1, height - inset * 2);
     context.lineWidth = 1;
 
     const stackedChannels = displayMode === 'stacked'
@@ -460,11 +461,20 @@ export function createGraphViewport(): GraphViewportController {
           : [...activeTraces.values()].map((trace) => trace.channel))
       : [];
     const stacked = displayMode === 'stacked' && stackedChannels.length > 0;
+    const placement = sourceIntegrityOverlay.place(
+      width, height, viewport?.visibleStartMs ?? 0, viewport?.visibleEndMs ?? 0,
+      activeTraces, stacked ? stackedChannels.length : 1, diagnosticMarkerPlacement,
+    );
+    const plotTop = inset + placement.stripHeight;
+    const plotHeight = Math.max(1, height - inset - plotTop);
+    root.style.setProperty('--graph-diagnostic-strip', `${placement.stripHeight}px`);
+    root.dataset.diagnosticPlacement = placement.stripHeight > 0 ? 'strip'
+      : placement.markers.length > 0 ? 'inline' : 'none';
 
     context.strokeStyle = 'rgba(89, 129, 151, 0.14)';
     if (!stacked) {
       for (let i = 1; i < 5; i += 1) {
-        const y = inset + (plotHeight * i) / 5;
+        const y = plotTop + (plotHeight * i) / 5;
         context.beginPath();
         context.moveTo(inset, y + 0.5);
         context.lineTo(width - inset, y + 0.5);
@@ -474,26 +484,18 @@ export function createGraphViewport(): GraphViewportController {
     for (let i = 1; i < 5; i += 1) {
       const x = inset + (plotWidth * i) / 5;
       context.beginPath();
-      context.moveTo(x + 0.5, inset);
+      context.moveTo(x + 0.5, plotTop);
       context.lineTo(x + 0.5, height - inset);
       context.stroke();
     }
 
     const traceEntries = [...activeTraces.entries()];
-    const integrityTraces: Array<{
-      readonly channelId?:string;
-      readonly range: NumericChannelRange;
-      readonly color: string;
-      readonly valueMin: number;
-      readonly valueMax: number;
-      readonly top: number;
-      readonly height: number;
-    }> = [];
+    const integrityTraces: SourceIntegrityOverlayTrace[] = [];
     if (stacked) {
       const rowHeight = plotHeight / Math.max(1, stackedChannels.length);
       context.strokeStyle = 'rgba(89, 129, 151, 0.20)';
       for (let index = 1; index < stackedChannels.length; index += 1) {
-        const y = inset + rowHeight * index;
+        const y = plotTop + rowHeight * index;
         context.beginPath();
         context.moveTo(inset, y + 0.5);
         context.lineTo(width - inset, y + 0.5);
@@ -507,7 +509,7 @@ export function createGraphViewport(): GraphViewportController {
         const channel = stackedChannels[rowIndex];
         if (!channel) continue;
         const trace = activeTraces.get(channel.id);
-        const rowTop = inset + rowHeight * rowIndex;
+        const rowTop = plotTop + rowHeight * rowIndex;
         const labelHeight = Math.min(15, Math.max(10, rowHeight * 0.24));
         const unit = channel.unit ? ` ${channel.unit}` : '';
         const name = channel.displayName || channel.sourceName;
@@ -600,7 +602,7 @@ export function createGraphViewport(): GraphViewportController {
       const stackedIndex = stacked
         ? Math.max(0, stackedChannels.findIndex((channel) => channel.id === channelId))
         : traceIndex;
-      const rowTop = stacked ? inset + rowHeight * stackedIndex : inset;
+      const rowTop = stacked ? plotTop + rowHeight * stackedIndex : plotTop;
       const labelHeight = stacked ? Math.min(15, Math.max(10, rowHeight * 0.24)) : 0;
       const traceTop = rowTop + labelHeight + (stacked ? 2 : 0);
       const traceHeight = Math.max(4, rowHeight - labelHeight - (stacked ? 5 : 0));
@@ -609,7 +611,6 @@ export function createGraphViewport(): GraphViewportController {
         return traceTop + traceHeight - normalized * traceHeight;
       };
       integrityTraces.push({
-        channelId,
         range: trace.range,
         color: trace.color,
         valueMin: trace.scale.min,
@@ -725,7 +726,7 @@ export function createGraphViewport(): GraphViewportController {
           const x1 = xForTime(rangeStart);
           const x2 = xForTime(rangeEnd);
           context.fillStyle = 'rgba(84, 148, 205, 0.10)';
-          context.fillRect(x1, inset, Math.max(1, x2 - x1), plotHeight);
+          context.fillRect(x1, plotTop, Math.max(1, x2 - x1), plotHeight);
         }
       }
 
@@ -735,12 +736,12 @@ export function createGraphViewport(): GraphViewportController {
         context.strokeStyle = stroke;
         context.lineWidth = 1;
         context.beginPath();
-        context.moveTo(x + 0.5, inset);
+        context.moveTo(x + 0.5, plotTop);
         context.lineTo(x + 0.5, height - inset);
         context.stroke();
         context.fillStyle = stroke;
         context.font = '9px sans-serif';
-        context.fillText(label, x + 3, inset + 10);
+        context.fillText(label, x + 3, plotTop + 10);
       };
 
       if (visibleA && aTimeMs !== undefined) drawBoundary(aTimeMs, 'A', 'rgba(83, 181, 255, 0.95)');
@@ -752,7 +753,7 @@ export function createGraphViewport(): GraphViewportController {
       context.strokeStyle = 'rgba(216, 237, 248, 0.92)';
       context.lineWidth = 1;
       context.beginPath();
-      context.moveTo(cursorX + 0.5, inset);
+      context.moveTo(cursorX + 0.5, plotTop);
       context.lineTo(cursorX + 0.5, height - inset);
       context.stroke();
     }
@@ -764,6 +765,7 @@ export function createGraphViewport(): GraphViewportController {
       visibleStartMs,
       visibleEndMs,
       traces: integrityTraces,
+      placement,
       xForTime,
     });
 
@@ -1792,6 +1794,11 @@ export function createGraphViewport(): GraphViewportController {
   clear();
   return {
     element: root,
+    setDiagnosticMarkerPlacement(placement) {
+      if (placement === diagnosticMarkerPlacement) return;
+      diagnosticMarkerPlacement = placement;
+      draw();
+    },
     setSourceIntegrity(source, markers) {
       if (sourceIntegrityDisposed || source !== channelData) return;
       sourceIntegrityOverlay.setMarkers(markers);

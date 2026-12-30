@@ -4,6 +4,8 @@ import type {
   SourceIntegrityKind,
 } from '../../../../core/log-model/log-types';
 
+export type DiagnosticMarkerPlacement = 'auto' | 'strip' | 'inline';
+
 export interface SourceIntegrityMarker {
   readonly timeMs: number;
   readonly kind: SourceIntegrityKind;

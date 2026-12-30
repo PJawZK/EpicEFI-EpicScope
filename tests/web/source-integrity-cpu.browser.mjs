@@ -15,8 +15,12 @@ export function runSourceIntegrityCpuChecks() {
   });
   const trace = { range: { startSampleIndex: 0, timeMs: new Float64Array([0, 32001]), values: new Float64Array([1, 2]), validity: new Uint8Array([1, 1]) }, color: '#fff', valueMin: 0, valueMax: 3, top: 0, height: 100 };
   const layout = { width: 800, height: 100, inset: 0, visibleStartMs: 16000, visibleEndMs: 16000.1, traces: [trace], xForTime: t => (t - 16000) * 8000 };
+  const draw = (view) => overlay.draw(context, {
+    ...view,
+    placement: overlay.place(view.width, view.height, view.visibleStartMs, view.visibleEndMs, new Map([['rpm', trace]]), 1, 'inline'),
+  });
   try {
-    overlay.setMarkers(markers); overlay.draw(context, layout);
+    overlay.setMarkers(markers); draw(layout);
     assert(markerReads <= 100, 'Offscreen marker selection is not bounded');
     checks.push('>320k sorted markers select a narrow viewport without a full-list pass');
     const values = new Proxy(new Float64Array(count).fill(1), {
@@ -29,7 +33,7 @@ export function runSourceIntegrityCpuChecks() {
     const dense = Array.from({ length: 4096 }, (_, i) => ({ timeMs: (1 + i * 70) / 10, kind: 'corrupt-record', breaksContinuity: true, count: 1, message: 'CRC' }));
     trace.range = { startSampleIndex: 0, timeMs: Float64Array.from({ length: count }, (_, i) => i / 10), values, validity };
     overlay.setMarkers(dense);
-    overlay.draw(context, { ...layout, visibleStartMs: 0, visibleEndMs: 32001, xForTime: t => t / 40 });
+    draw({ ...layout, visibleStartMs: 0, visibleEndMs: 32001, xForTime: t => t / 40 });
     assert(valueReads <= count * 4, 'Dense marker traversal exceeded bounded reads');
     checks.push('4096 markers share bounded traversal across a >320k-record invalid span');
     const graph = createGraphViewport();
