@@ -1,7 +1,6 @@
-import { projectMlgContinuityDiagnostics } from '../../../../core/parsers/mlg/mlg-continuity';
+import { finalizeMlgTime } from '../../../../core/parsers/mlg/mlg-time-finalization';
 import { MlgFormatError, isMlgFormatErrorCode } from '../../../../core/parsers/mlg/mlg-errors';
 import { MlgNumericChannelDataSource } from '../../../../core/parsers/mlg/mlg-channel-data';
-import { annotateMlgSourceIntegrityDiagnostics } from '../../../../core/parsers/mlg/mlg-integrity';
 import type { LogSourceIdentity, NumericChannelDataSource } from '../../../../core/log-model/log-types';
 import { BlobByteSource } from './blob-byte-source';
 import { MlgColumnSidecarDataSource } from './mlg-column-sidecar';
@@ -17,7 +16,9 @@ export interface StagedIndexedMlgFile extends MlgWorkerIndexedPayload {
   readonly channelData: NumericChannelDataSource;
 }
 
-export interface StagedValidatedMlgFile extends MlgWorkerValidatedPayload {}
+export interface StagedValidatedMlgFile extends MlgWorkerValidatedPayload {
+  readonly finalized: StagedIndexedMlgFile;
+}
 
 export interface StagedMlgImportHandle {
   readonly indexed: Promise<StagedIndexedMlgFile>;
@@ -37,6 +38,7 @@ export function importMlgFileStaged(file: File, priorityCapture: readonly MlgPri
   );
 
   let indexedPayload: StagedIndexedMlgFile | undefined;
+  let byteSource: BlobByteSource | undefined;
   let sidecarChannelData: MlgColumnSidecarDataSource | undefined;
   let indexedSettled = false;
   let validationSettled = false;
@@ -67,6 +69,7 @@ export function importMlgFileStaged(file: File, priorityCapture: readonly MlgPri
       const source = new BlobByteSource(file, {
         cacheSeedPages: message.payload.sourceCacheSeed,
       });
+      byteSource = source;
       const baseChannelData = new MlgNumericChannelDataSource(
         source,
         message.payload.fields,
@@ -100,28 +103,42 @@ export function importMlgFileStaged(file: File, priorityCapture: readonly MlgPri
     }
 
     if (message.type === 'validated') {
-      if (!indexedPayload) {
+      if (!indexedPayload || !byteSource) {
         const error = new Error('MLG worker returned CRC validation before indexing.');
         if (!indexedSettled) rejectIndexed(error);
         rejectValidated(error);
         terminate();
         return;
       }
-      indexedPayload.recordIndex.crcValid.set(message.payload.crcValid);
-      if (message.payload.sidecar) {
-        sidecarChannelData?.activate(message.payload.sidecar.manifest);
+      try {
+        const { recordIndex, summary } = finalizeMlgTime(
+          { ...indexedPayload.recordIndex, crcValid: message.payload.crcValid },
+          indexedPayload.summary, message.payload.diagnostics, indexedPayload.header.recordLength, message.payload.timeResolution,
+        );
+        // Preserve the provisional adapter contract for diagnostic callers. The
+        // app only receives the final source, with distinct time/cache owners.
+        indexedPayload.recordIndex.crcValid.set(message.payload.crcValid);
+        sidecarChannelData?.releasePrioritizedChannels();
+        const base = new MlgNumericChannelDataSource(byteSource, indexedPayload.fields, recordIndex);
+        const sidecar = new MlgColumnSidecarDataSource(base, summary.source.id, indexedPayload.fields, recordIndex);
+        if (message.payload.sidecar) sidecar.activate(message.payload.sidecar.manifest);
+        if (recordIndex.timeMs === indexedPayload.recordIndex.timeMs && indexedPayload.capturedPriorityColumns) {
+          sidecar.seedCapturedPriorityColumns(indexedPayload.capturedPriorityColumns);
+        }
+        const channelData = createPersistentColumnCacheDataSource(sidecar, summary.source.id, recordIndex.timeMs, recordIndex.crcValid);
+        validationSettled = true;
+        resolveValidated({
+          ...message.payload,
+          diagnostics: summary.diagnostics,
+          finalized: {...indexedPayload, summary, recordIndex, channelData, sourceStats: message.payload.sourceStats},
+        });
+      } catch (error) {
+        validationSettled = true;
+        sidecarChannelData?.releasePrioritizedChannels();
+        rejectValidated(error);
+      } finally {
+        terminate();
       }
-      sidecarChannelData?.releasePrioritizedChannels();
-      validationSettled = true;
-      resolveValidated({
-        ...message.payload,
-        diagnostics: projectMlgContinuityDiagnostics(indexedPayload.recordIndex, annotateMlgSourceIntegrityDiagnostics(
-          indexedPayload.recordIndex,
-          message.payload.diagnostics,
-          indexedPayload.header.recordLength,
-        ), indexedPayload.header.recordLength),
-      });
-      terminate();
       return;
     }
 

@@ -1,4 +1,4 @@
-import type {SourceContinuityEvidence} from '../../../../core/log-model/log-types';
+import type {SourceContinuityEvidence, TimeAuthorityProvenance} from '../../../../core/log-model/log-types';
 import type { PerformanceProjection } from './producers/performance';
 import type { ParserDiagnostic } from '../../../../core/log-model/log-types';
 import type { ObservabilityRecord } from './record';
@@ -30,6 +30,11 @@ export function createDiagnosticsCapture(input: Omit<DiagnosticsCapture, 'schema
       code: d.code, severity: d.severity, message: d.message, recoverable: d.recoverable,
       ...(d.offset === undefined ? {} : { offset: d.offset }),
       ...(d.timeMs === undefined ? {} : { timeMs: d.timeMs }),
+      ...(d.incompleteTail === undefined ? {} : { incompleteTail: Object.freeze({
+        kind: d.incompleteTail.kind, actualBytes: d.incompleteTail.actualBytes,
+        expectedBytes: d.incompleteTail.expectedBytes, missingBytes: d.incompleteTail.missingBytes,
+      }) }),
+      ...(d.timeAuthority === undefined ? {} : { timeAuthority: captureTimeAuthority(d.timeAuthority) }),
       ...(d.sourceIntegrity === undefined ? {} : {
         sourceIntegrity: Object.freeze({
           kind: d.sourceIntegrity.kind,
@@ -85,6 +90,17 @@ export function operationRows(records: readonly ObservabilityRecord[]): readonly
 }
 
 function captureContinuityEvidence(e:SourceContinuityEvidence):SourceContinuityEvidence {
- return Object.freeze({classification:e.classification,...(e.traceStartMs===undefined?{}:{traceStartMs:e.traceStartMs}),...(e.traceEndMs===undefined?{}:{traceEndMs:e.traceEndMs}),fromRecordIndex:e.fromRecordIndex,toRecordIndex:e.toRecordIndex,fromTimeMs:e.fromTimeMs,toTimeMs:e.toTimeMs,durationMs:e.durationMs,deltaMs:e.deltaMs,cadenceSampleCount:e.cadenceSampleCount,relatedCrcRecords:Object.freeze([...e.relatedCrcRecords]),
+ return Object.freeze({classification:e.classification,...(e.timeAnchor===undefined?{}:{timeAnchor:e.timeAnchor}),...(e.traceStartMs===undefined?{}:{traceStartMs:e.traceStartMs}),...(e.traceEndMs===undefined?{}:{traceEndMs:e.traceEndMs}),fromRecordIndex:e.fromRecordIndex,toRecordIndex:e.toRecordIndex,fromTimeMs:e.fromTimeMs,toTimeMs:e.toTimeMs,durationMs:e.durationMs,deltaMs:e.deltaMs,cadenceSampleCount:e.cadenceSampleCount,relatedCrcRecords:Object.freeze([...e.relatedCrcRecords]),
  ...(e.fromOffset===undefined?{}:{fromOffset:e.fromOffset}),...(e.toOffset===undefined?{}:{toOffset:e.toOffset}),...(e.cadenceBeforeMs===undefined?{}:{cadenceBeforeMs:e.cadenceBeforeMs}),...(e.interiorRecords===undefined?{}:{interiorRecords:e.interiorRecords}),...(e.channelId===undefined?{}:{channelId:e.channelId}),...(e.channelName===undefined?{}:{channelName:e.channelName}),...(e.sampleCount===undefined?{}:{sampleCount:e.sampleCount})});
+}
+
+function captureTimeAuthority(clock: TimeAuthorityProvenance): TimeAuthorityProvenance {
+  return Object.freeze({
+    source: clock.source, policyVersion: clock.policyVersion, reason: clock.reason,
+    trustedStartMs: clock.trustedStartMs, trustedEndMs: clock.trustedEndMs,
+    ...(clock.fieldIndex === undefined ? {} : {fieldIndex: clock.fieldIndex}),
+    ...(clock.unit === undefined ? {} : {unit: clock.unit}),
+    ...(clock.originIndex === undefined ? {} : {originIndex: clock.originIndex}),
+    ...(clock.originSeconds === undefined ? {} : {originSeconds: clock.originSeconds}),
+  });
 }

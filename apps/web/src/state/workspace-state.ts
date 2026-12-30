@@ -1,3 +1,4 @@
+import type { DiagnosticMarkerPlacement } from '../app/source-integrity-markers';
 import type { LogMarker } from '../../../../core/log-model/log-types';
 import type { TimelineViewport } from '../../../../core/timeline/viewport-state';
 
@@ -67,6 +68,7 @@ export interface LoggerWorkspaceState {
 
 export interface WebSettingsState {
   readonly playbackSpeed: number;
+  readonly diagnosticMarkerPlacement?: DiagnosticMarkerPlacement;
   readonly highZoomSamplePointsVisible: boolean;
   readonly timelineOverviewTracesVisible: boolean;
   readonly performanceDiagnosticsVisible: boolean;

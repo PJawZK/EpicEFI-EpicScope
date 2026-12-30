@@ -77,7 +77,7 @@ export function analyzeIdleRecovery(input: {
         if(previousRegion!==undefined&&previousRegion!==regionIndex)close('selection-boundary');
         previousRegion=regionIndex;
       }
-      if(previousTime!==undefined&&(time<=previousTime||time-previousTime>settings.maxGapMs))close('time-discontinuity');
+      if(previousTime!==undefined&&(time<previousTime||time-previousTime>settings.maxGapMs))close('time-discontinuity');
       // Reposition after a time regression; do not silently miss a later repeated marker.
       if(previousTime!==undefined&&time<previousTime)markerIndex=0;
       let crossed=false;

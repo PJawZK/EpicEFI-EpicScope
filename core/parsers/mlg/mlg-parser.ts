@@ -1,3 +1,6 @@
+import { finalizeMlgTime } from './mlg-time-finalization';
+import { createMlgTimeCapture } from './mlg-time-capture';
+import { resolveMlgTimeCandidate, type MlgTimeResolution } from './mlg-time-authority';
 import { projectMlgContinuityDiagnostics } from './mlg-continuity';
 import { getTimeQueryIndex } from '../../log-model/time-query-index';
 import type {
@@ -37,6 +40,7 @@ export interface ParsedMlgLog {
   readonly recordIndex: MlgRecordIndex;
   readonly channelData: NumericChannelDataSource;
   readonly performance: MlgParsePerformance;
+  readonly timeResolution?: MlgTimeResolution;
 }
 
 function buildTimeRange(timeMs: Float64Array): LogTimeRange | undefined {
@@ -56,7 +60,7 @@ function buildTimeRange(timeMs: Float64Array): LogTimeRange | undefined {
 export async function parseMlg(
   source: RandomAccessByteSource,
   sourceIdentity: LogSourceIdentity,
-  options: { readonly incompleteTail?: 'reject' | 'retain-complete-records' } = {},
+  options: { readonly incompleteTail?: 'reject' | 'retain-complete-records'; readonly prepareTimeAuthority?: boolean; readonly activateTimeAuthority?: boolean } = {},
 ): Promise<ParsedMlgLog> {
   const now = (): number => globalThis.performance?.now() ?? Date.now();
   const totalStart = now();
@@ -68,36 +72,45 @@ export async function parseMlg(
   const headerReadMs = Math.max(0, headerPhysicalReadEnd - headerPhysicalReadStart);
   const headerCpuMs = Math.max(0, headerMs - headerReadMs);
 
+  const capture = (options.prepareTimeAuthority || options.activateTimeAuthority) ? createMlgTimeCapture(headerResult.fields) : undefined;
   const scanStart = now();
-  const scanResult = await scanMlgRecords(source, headerResult.header, {incompleteTail: options.incompleteTail ?? 'reject'});
+  const scanResult = await scanMlgRecords(source, headerResult.header, {...capture?.options, incompleteTail: options.incompleteTail ?? 'reject'});
   const recordScanMs = now() - scanStart;
 
   const finalizeStart = now();
+  const timeResolution = capture && resolveMlgTimeCandidate({
+    sourceId: sourceIdentity.id, validationRevision: 1, crcValidated: true,
+    index: scanResult.records, fields: headerResult.fields,
+    recordedValues: capture.finish(scanResult.records.offsets.length),
+  });
   const timeRange = buildTimeRange(scanResult.records.timeMs);
-  const channelData = new MlgNumericChannelDataSource(
-    source,
-    headerResult.fields,
-    scanResult.records,
-  );
-  const diagnostics = projectMlgContinuityDiagnostics(scanResult.records, annotateMlgSourceIntegrityDiagnostics(
-    scanResult.records,
-    scanResult.diagnostics,
-    headerResult.header.recordLength,
-  ), headerResult.header.recordLength);
+  const baseSummary: ImportedLogSummary = {
+    source: sourceIdentity,
+    channels: headerResult.channels,
+    diagnostics: scanResult.diagnostics,
+    markers: scanResult.markers,
+    ...(timeRange ? { timeRange } : {}),
+  };
+  const {recordIndex, summary} = options.activateTimeAuthority && timeResolution
+    ? finalizeMlgTime(scanResult.records, baseSummary, scanResult.diagnostics, headerResult.header.recordLength, timeResolution)
+    : {
+      recordIndex: scanResult.records,
+      summary: {...baseSummary, diagnostics: projectMlgContinuityDiagnostics(
+        scanResult.records,
+        annotateMlgSourceIntegrityDiagnostics(scanResult.records, scanResult.diagnostics, headerResult.header.recordLength),
+        headerResult.header.recordLength,
+      )},
+    };
+  const channelData = new MlgNumericChannelDataSource(source, headerResult.fields, recordIndex);
   const finalizeMs = now() - finalizeStart;
 
   return {
-    summary: {
-      source: sourceIdentity,
-      channels: headerResult.channels,
-      diagnostics,
-      markers: scanResult.markers,
-      ...(timeRange ? { timeRange } : {}),
-    },
+    summary,
     header: headerResult.header,
     fields: headerResult.fields,
-    recordIndex: scanResult.records,
+    recordIndex,
     channelData,
+    ...(timeResolution && { timeResolution }),
     performance: {
       scanMode: scanResult.performance.scanMode,
       headerMs,

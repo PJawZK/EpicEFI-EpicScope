@@ -1,4 +1,4 @@
-import { getTimeQueryIndex } from '../log-model/time-query-index';
+import { canBridgeTimeSlots, getTimeQueryIndex } from '../log-model/time-query-index';
 import { veAnalysisAxisIssue } from './ve-axis-validation';
 import { VE_ANALYSIS_BATCH_SIZE, finishVeAnalysis, sortVeAnalysisValues, type VeAnalysisSteps } from './ve-analysis-work';
 import type { NumericChannelRange } from '../log-model/log-types';
@@ -107,11 +107,28 @@ function value(range: NumericChannelRange, sampleIndex: number): { value: number
 /** Delay lookup stays inside the original observation's run. Ambiguous histories
  * without an original-index anchor are not temporal interpolation authority. */
 export function interpolateNumericRangeAtTime(range: NumericChannelRange, timeMs: number, sourceSampleIndex?: number): number | undefined {
-  const bracket = getTimeQueryIndex(range.timeMs).bracket(timeMs, sourceSampleIndex === undefined ? undefined : sourceSampleIndex - range.startSampleIndex);
+  const query = getTimeQueryIndex(range.timeMs);
+  // Independently indexed channels may not contain the observation's index.
+  // A single monotonic range remains usable by timestamp in that case.
+  const anchor = sourceSampleIndex === undefined ? undefined : local(range, sourceSampleIndex);
+  const bracket = query.bracket(timeMs, anchor);
   if (!bracket) return undefined;
   const [low, high] = bracket;
-  if (range.validity[low] !== 1 || range.validity[high] !== 1 || !Number.isFinite(range.values[low]) || !Number.isFinite(range.values[high])) return undefined;
-  if (low === high) return range.values[low];
+  const usable = (i: number) => range.validity[i] === 1 && Number.isFinite(range.values[i]);
+  if (low === high) {
+    if (usable(low)) return range.values[low];
+    const runId = query.runAt(low);
+    const run = runId === undefined ? undefined : query.runs[runId];
+    if (!run) return undefined;
+    const start = query.bound(timeMs, run.start, run.end);
+    const end = Math.min(query.bound(timeMs, start, run.end, true), anchor === undefined ? run.end : anchor + 1);
+    for (let i = start; i < end; i++) {
+      if (range.timeMs[i] === timeMs && usable(i)) return range.values[i];
+    }
+    return undefined;
+  }
+  // An unavailable physical interval is never a measurement for interpolation.
+  if (!canBridgeTimeSlots(range.timeMs, low, high) || !usable(low) || !usable(high)) return undefined;
   const lowTime = range.timeMs[low]!, highTime = range.timeMs[high]!;
   if (!(highTime > lowTime)) return undefined;
   return range.values[low]! + (range.values[high]! - range.values[low]!) * (timeMs - lowTime) / (highTime - lowTime);
@@ -309,7 +326,7 @@ export function* buildVeEvidenceMapSteps(inputs: VeEvidenceInputs, config: VeEvi
     aligned.push(current);
     if (position === 0 || sampleIndex !== indices[position - 1]! + 1
       || observationTimeIndex.runAt(sampleIndex - inputs.actualMixture.startSampleIndex) !== observationTimeIndex.runAt(indices[position - 1]! - inputs.actualMixture.startSampleIndex)
-      || (segment.length && !(current.timeMs > segment[segment.length - 1]!.timeMs))) yield* finish();
+      || (segment.length && current.timeMs < segment[segment.length - 1]!.timeMs)) yield* finish();
     segment.push(current);
   }
   yield* finish();

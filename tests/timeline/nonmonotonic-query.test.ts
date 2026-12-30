@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildRawViewportSeries, buildViewportEnvelope, buildViewportEnvelopeFromBlocks, buildEnvelopeBlockSummary, nearestNumericSample } from '../../core/timeline/viewport-series';
+import { buildViewportEnvelopeBreaks, buildRawViewportSeries, buildViewportEnvelope, buildViewportEnvelopeFromBlocks, buildEnvelopeBlockSummary, nearestNumericSample } from '../../core/timeline/viewport-series';
 import { idleContractMlg } from '../fixtures/idle/mlg-contract';
 import { parseMlg } from '../../core/parsers/mlg/mlg-parser';
 import { MemoryByteSource } from '../../core/parsers/byte-source';
-import { getTimeQueryIndex, TimeQueryIndex } from '../../core/log-model/time-query-index';
+import { getTimeQueryIndex, registerTimeGeometry, TimeQueryIndex } from '../../core/log-model/time-query-index';
 import { interpolateNumericRangeAtTime } from '../../core/analysis/ve-evidence-map';
 
 const range = () => ({ startSampleIndex: 0, timeMs: Float64Array.from([0, 10, 20, 5, 30]), values: Float64Array.from([0, 1, 2, 3, 4]), validity: new Uint8Array(5).fill(1) });
@@ -66,4 +66,50 @@ describe('nonmonotonic source query reproduction', () => {
     expect(selected).toEqual(Array.from({length:320},(_,i)=>i*1000+123));expect(index.nearest(1230)).toBe(123);
     expect([...times.subarray(998,1003)]).toEqual([9980,9990,0,10,20]);
   });
+});
+
+describe('eligible original-index time queries', () => {
+  it('retains equal-time members and excludes untrusted geometry without opening a new run', () => {
+    const times = Float64Array.from([900, 0, 10, NaN, 10, -900, 20, 15, 20]);
+    const query = new TimeQueryIndex(times, Uint8Array.of(0, 1, 1, 0, 1, 0, 1, 1, 1));
+    expect([query.min, query.max]).toEqual([0, 20]);
+    expect(query.runs).toEqual([{start: 1, end: 7}, {start: 7, end: 9}]);
+    expect(query.runAt(3)).toBeUndefined();
+    expect(query.spans(10, 10)).toEqual([{start: 2, end: 3, run: 0}, {start: 4, end: 5, run: 0}]);
+    expect(query.count(10, 20)).toBe(5);
+    expect(query.nearest(10)).toBe(2);
+    expect(query.bracket(10, 4)).toEqual([4, 4]);
+    expect(query.bracket(15, 4)).toBeUndefined();
+    expect(query.bracket(15, 6)).toEqual([4, 6]);
+  });
+
+  it('never brackets beyond the source anchor, even on an otherwise monotonic clock', () => {
+    const query = new TimeQueryIndex(Float64Array.of(0, 10, 10, 20));
+    expect(query.bracket(10, 2)).toEqual([2, 2]);
+    expect(query.bracket(15, 2)).toBeUndefined();
+    expect(query.bracket(15, 3)).toEqual([2, 3]);
+  });
+});
+
+it('uses an eligible duplicate without crossing a CRC hole or selecting a future tie', () => {
+  const r = {
+    startSampleIndex: 100,
+    timeMs: Float64Array.of(0, 10, 10, 20),
+    values: Float64Array.of(1, 2, 3, 4),
+    validity: Uint8Array.of(1, 0, 1, 1),
+  };
+  expect(interpolateNumericRangeAtTime(r, 10, 103)).toBe(3);
+  expect(interpolateNumericRangeAtTime(r, 10, 101)).toBeUndefined();
+  expect(interpolateNumericRangeAtTime(r, 5, 103)).toBeUndefined();
+});
+
+it('bridges only wire-recovered holes on both raw and dense selected-clock traces', () => {
+  const times = Float64Array.of(0, NaN, 10, NaN, 10, 20);
+  const validity = Uint8Array.of(1, 0, 1, 0, 1, 1);
+  registerTimeGeometry(times, validity, Uint8Array.of(0, 1, 0, 0, 0, 0));
+  const trace = {startSampleIndex: 0, timeMs: times, validity, values: Float64Array.of(10, NaN, 20, NaN, 30, 40)};
+  expect(buildRawViewportSeries(trace, 0, 20).map(p => p.breakBefore)).toEqual([true, false, true, false]);
+  const envelope = buildViewportEnvelope(trace, 0, 20, 100);
+  expect(buildViewportEnvelopeBreaks(trace, envelope)).toEqual([true, false, true, false]);
+  expect(interpolateNumericRangeAtTime(trace, 5, 2)).toBe(15);
 });

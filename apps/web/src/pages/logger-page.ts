@@ -1,5 +1,5 @@
 import {projectChannelUnavailable} from '../../../../core/parsers/mlg/mlg-continuity';
-import { sourceIntegrityMarkersFromDiagnostics, type SourceIntegrityMarker } from '../app/source-integrity-markers';
+import { sourceIntegrityMarkersFromDiagnostics, type DiagnosticMarkerPlacement, type SourceIntegrityMarker } from '../app/source-integrity-markers';
 import { createOwnerEvidence } from '../observability/producers/owner';
 import type { ObservabilityRecorder } from '../observability/recorder';
 import { recordParserEvidence, type ParserEvidenceContext } from '../observability/producers/parser';
@@ -232,6 +232,8 @@ export interface LoggerPageController {
     options?: { readonly followLatest?: boolean; readonly followWindowMs?: number },
   ): Promise<void>;
   setPlaybackSpeed(speed: number): void;
+  getDiagnosticMarkerPlacement(): DiagnosticMarkerPlacement;
+  setDiagnosticMarkerPlacement(placement: DiagnosticMarkerPlacement): void;
   setHighZoomSamplePointsVisible(visible: boolean): void;
   setTimelineOverviewTracesVisible(visible: boolean): void;
   onChannelPerformance(listener: (performance: LoggerChannelPerformance) => void): void;
@@ -550,6 +552,14 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
   let integrityDisposed = false;
   let integrityDiagnostics: readonly ParserDiagnostic[] | undefined;
   let integrityMarkers: readonly SourceIntegrityMarker[] = [];
+  let showIntegrityMarkers = true;
+  const renderIntegrityMarkers = (): void => {
+    const markers = showIntegrityMarkers ? integrityMarkers : [];
+    if (channelDataSource) {
+      for (const runtime of paneRuntimes) runtime.graph.setSourceIntegrity(channelDataSource, markers);
+    }
+    timeline.setSourceIntegrity(markers);
+  };
   const availabilityDiagnostics=new Map<string,readonly ParserDiagnostic[]>();
   let combinedIntegrityDiagnostics:readonly ParserDiagnostic[]=[];
   const publishDiagnostics = (value: readonly ParserDiagnostic[], expectedSource?: LogSourceIdentity): void => {
@@ -560,10 +570,7 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
       combinedIntegrityDiagnostics=value;
       integrityMarkers = sourceIntegrityMarkersFromDiagnostics(value);
     }
-    if (channelDataSource) {
-      for (const runtime of paneRuntimes) runtime.graph.setSourceIntegrity(channelDataSource, integrityMarkers);
-    }
-    timeline.setSourceIntegrity(integrityMarkers);
+    renderIntegrityMarkers();
     parserContext = { ...parserContext, sourceRevision: analysisDataRevision };
     diagnostics.setDiagnostics(combinedIntegrityDiagnostics);
     collectAvailability();
@@ -579,8 +586,8 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
     if(!changed)return;
     combinedIntegrityDiagnostics=[...integrityDiagnostics,...[...availabilityDiagnostics.values()].flat()];
     integrityMarkers=sourceIntegrityMarkersFromDiagnostics(combinedIntegrityDiagnostics);
-    for(const runtime of paneRuntimes)runtime.graph.setSourceIntegrity(channelDataSource,integrityMarkers);
-    timeline.setSourceIntegrity(integrityMarkers);diagnostics.setDiagnostics(combinedIntegrityDiagnostics);
+    renderIntegrityMarkers();
+    diagnostics.setDiagnostics(combinedIntegrityDiagnostics);
   };
   let logMarkers: readonly LogMarker[] = [];
   let channelPerformanceListener: ((performance: LoggerChannelPerformance) => void) | undefined;
@@ -595,6 +602,39 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
 
   const headerTools = document.createElement('div');
   headerTools.className = 'logger-header-tools';
+  const integrityToggle = document.createElement('button');
+  integrityToggle.type = 'button';
+  integrityToggle.className = 'graph-pane-action graph-diagnostic-markers';
+  integrityToggle.textContent = 'Diagnostic markers';
+  integrityToggle.setAttribute('aria-pressed', 'true');
+  integrityToggle.addEventListener('click', () => {
+    showIntegrityMarkers = !showIntegrityMarkers;
+    integrityToggle.setAttribute('aria-pressed', String(showIntegrityMarkers));
+    renderIntegrityMarkers();
+  });
+
+  const integrityPlacementSelect = document.createElement('select');
+  integrityPlacementSelect.className = 'graph-diagnostic-placement';
+  integrityPlacementSelect.setAttribute('aria-label', 'Diagnostic marker placement');
+  integrityPlacementSelect.title = 'Diagnostic marker placement';
+  integrityPlacementSelect.innerHTML = `
+    <option value="auto">Auto</option>
+    <option value="strip">Strip</option>
+    <option value="inline">Inline</option>
+  `;
+  let integrityPlacement: DiagnosticMarkerPlacement = 'auto';
+  const setDiagnosticMarkerPlacement = (placement: DiagnosticMarkerPlacement): void => {
+    integrityPlacement = placement;
+    integrityPlacementSelect.value = placement;
+    for (const runtime of paneRuntimes) runtime.graph.setDiagnosticMarkerPlacement(placement);
+  };
+  integrityPlacementSelect.addEventListener('change', () => {
+    const placement = integrityPlacementSelect.value;
+    if (placement === 'auto' || placement === 'strip' || placement === 'inline') {
+      setDiagnosticMarkerPlacement(placement);
+      emitWorkspaceMutation();
+    }
+  });
 
   const layoutSelect = document.createElement('select');
   layoutSelect.className = 'graph-layout-select';
@@ -678,6 +718,8 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
     clearPaneButton,
     resetLayoutButton,
     resetChannelsButton,
+    integrityToggle,
+    integrityPlacementSelect,
   );
 
   const setShortcutPopoverOpen = (open: boolean): void => {
@@ -2661,6 +2703,8 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
     },
     refreshGrowingLog,
     setPlaybackSpeed: (speed) => { timeline.setPlaybackSpeed(speed); },
+    getDiagnosticMarkerPlacement: () => integrityPlacement,
+    setDiagnosticMarkerPlacement,
     setHighZoomSamplePointsVisible: (visible) => {
       paneRuntimes.forEach((runtime) => runtime.graph.setHighZoomSamplePointsVisible(visible));
     },

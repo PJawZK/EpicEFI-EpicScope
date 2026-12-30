@@ -60,6 +60,15 @@ describe('source-marker presentation clustering',()=>{
   const a={timeMs:10,kind:'corrupt-record' as const,breaksContinuity:true,count:1,message:'CRC'},b={...a,timeMs:11,kind:'timestamp-gap' as const,message:'Unknown cause'};
   expect(sourceIntegrityDisplayClusters([a,b],0,1000,100).map(m=>m.kind)).toEqual(['corrupt-record','timestamp-gap']);
  });
+ it('groups nearby sparse events at overview scale and exposes both anchors after zooming',()=>{
+  const first={timeMs:100,kind:'corrupt-record' as const,breaksContinuity:true,count:1,message:'first CRC'};
+  const second={...first,timeMs:102,message:'second CRC'};
+  const markers=[first,second];
+  expect(sourceIntegrityDisplayClusters(markers,0,1000,800)).toMatchObject([
+    {timeMs:100,lastTimeMs:102,clusteredEventCount:2,count:2},
+  ]);
+  expect(sourceIntegrityDisplayClusters(markers,95,115,800)).toEqual(markers);
+ });
 });
 
 it('keeps a source-backed unavailable interval inspectable when its event anchor is outside a narrow viewport',()=>{

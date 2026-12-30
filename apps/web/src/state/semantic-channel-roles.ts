@@ -578,18 +578,36 @@ function normalizedText(value: string): string {
     .toLowerCase();
 }
 
-function channelIdentities(channel: ChannelDefinition): readonly string[] {
-  return [channel.id, channel.sourceName, channel.displayName].map(normalizedText);
+const normalizedChannels = new WeakMap<ChannelDefinition, {
+  readonly identities: readonly string[];
+  readonly patternIdentity: string;
+}>();
+const normalizedAliases = new WeakMap<SemanticChannelRoleDefinition, readonly string[]>();
+
+function channelIdentity(channel: ChannelDefinition) {
+  let identity = normalizedChannels.get(channel);
+  if (!identity) {
+    identity = {
+      identities: [channel.id, channel.sourceName, channel.displayName].map(normalizedText),
+      patternIdentity: `${channel.id} ${channel.sourceName} ${channel.displayName}`
+        .replace(/^ini:/i, '')
+        .replace(/[_:./\\-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    };
+    normalizedChannels.set(channel, identity);
+  }
+  return identity;
 }
 
 function exactAliasScore(
   channel: ChannelDefinition,
-  role: SemanticChannelRoleDefinition,
+  aliases: readonly string[],
 ): number | undefined {
-  const identities = channelIdentities(channel);
-  for (let index = 0; index < role.aliases.length; index += 1) {
-    const alias = role.aliases[index];
-    if (alias !== undefined && identities.includes(normalizedText(alias))) {
+  const { identities } = channelIdentity(channel);
+  for (let index = 0; index < aliases.length; index += 1) {
+    const alias = aliases[index];
+    if (alias !== undefined && identities.includes(alias)) {
       // Preserve alias preference while still slightly preferring canonical INI identities
       // when both source forms are otherwise equivalent.
       return 10_000 - index * 20 + (channel.id.startsWith('ini:') ? 1 : 0);
@@ -602,11 +620,7 @@ function patternScore(
   channel: ChannelDefinition,
   role: SemanticChannelRoleDefinition,
 ): number | undefined {
-  const identity = `${channel.id} ${channel.sourceName} ${channel.displayName}`
-    .replace(/^ini:/i, '')
-    .replace(/[_:./\\-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const identity = channelIdentity(channel).patternIdentity;
 
   if (role.exclude?.some((pattern) => {
     pattern.lastIndex = 0;
@@ -636,8 +650,13 @@ export function resolveSemanticChannelRole(
 
   let exactChannel: ChannelDefinition | undefined;
   let exactScore = Number.NEGATIVE_INFINITY;
+  let aliases = normalizedAliases.get(role);
+  if (!aliases) {
+    aliases = role.aliases.map(normalizedText);
+    normalizedAliases.set(role, aliases);
+  }
   for (const channel of channels) {
-    const score = exactAliasScore(channel, role);
+    const score = exactAliasScore(channel, aliases);
     if (score !== undefined && score > exactScore) {
       exactChannel = channel;
       exactScore = score;

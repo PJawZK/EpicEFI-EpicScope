@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createWorkspaceLocalStorageAdapter } from '../../apps/web/src/adapters/workspace-local-storage';
 
 import {
   parseWebWorkspace,
@@ -118,4 +119,28 @@ describe('Web workspace persistence', () => {
 
     expect(() => parseWebWorkspace(serialized)).toThrowError(PersistenceFormatError);
   });
+});
+
+it('backs up incompatible time scopes before save, preserving reusable fields', () => {
+  const values = new Map<string, string>();
+  const adapter = createWorkspaceLocalStorageAdapter({
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => { values.set(key, value); },
+  } as Storage);
+  const legacy = { id: 'legacy', displayName: 'legacy.mlg', format: 'MLG', sizeBytes: 123 };
+  const recorded = { ...legacy, timePolicyFingerprint: 'recorded-time:v1' };
+  adapter.save(legacy, workspace);
+  const [original] = values.values();
+  expect(adapter.load(recorded, {channelPrioritiesOnly: true})?.workspace).toEqual(workspace);
+  expect(values.size).toBe(1);
+  const migrated = adapter.load(recorded)?.workspace;
+  expect(migrated?.logger.timeline).toEqual({expanded: true, userMarkers: [], aTimeMs: undefined, bTimeMs: undefined, savedRanges: []});
+  expect(migrated?.logger.workspaces[0]).toMatchObject({channelIds: ['rpm'], cursorTimeMs: 0, viewport: undefined, viewHistory: []});
+  expect(migrated?.logger.inspector).toEqual(workspace.logger.inspector);
+  expect(migrated?.settings).toEqual(workspace.settings);
+  expect(adapter.load(recorded)?.workspace).toEqual(migrated);
+  expect(values.size).toBe(2);
+  adapter.save(recorded, migrated!);
+  expect(adapter.load(recorded)?.timePolicyFingerprint).toBe(recorded.timePolicyFingerprint);
+  expect([...values.values()]).toContain(original);
 });

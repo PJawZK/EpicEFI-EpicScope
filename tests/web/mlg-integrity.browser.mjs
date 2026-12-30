@@ -1,3 +1,5 @@
+import { recordedTimeMlg } from '../fixtures/recorded-time-mlg';
+import { getTimeQueryIndex } from '../../core/log-model/time-query-index';
 import {auditMlgIntegrity} from '../../core/parsers/mlg/mlg-integrity-audit';
 import {idleContractMlg} from '../fixtures/idle/mlg-contract';
 import { MlgFormatError } from '../../core/parsers/mlg/mlg-errors';
@@ -72,10 +74,12 @@ export async function runMlgIntegrityChecks() {
   for(let i=0;i<scaleCount;i++)scaleBytes.set([0,i&255,(i>>8)&255,i&255,7,7],header.length+i*6);
   scaleBytes.set([0,scaleCount&255,(scaleCount>>8)&255,scaleCount&255],header.length+scaleCount*6);
   const scaleFile=new File([scaleBytes],'continuous-320k-incomplete-tail.mlg'),scale=await importMlgFile(scaleFile);
-  assert(scale.recordIndex.offsets.length===scaleCount&&scale.recordIndex.crcValid.every(v=>v===1)&&scale.summary.diagnostics.length===1&&scale.summary.diagnostics[0].code==='mlg-incomplete-tail','Browser-scale complete samples lost or treated as corrupt');
+  assert(scale.recordIndex.offsets.length===scaleCount&&scale.recordIndex.crcValid.every(v=>v===1)&&scale.summary.diagnostics.filter(d=>d.code!=='mlg-time-authority').length===1&&scale.summary.diagnostics[0].code==='mlg-incomplete-tail','Browser-scale complete samples lost or treated as corrupt');
   if(typeof Worker!=='undefined'){const staged=importMlgFileStaged(scaleFile),indexed=await staged.indexed;staged.startValidation();const validated=await staged.validated;assert(indexed.recordIndex.offsets.length===scaleCount&&indexed.recordIndex.crcValid.every(v=>v===1)&&JSON.stringify(validated.diagnostics)===JSON.stringify(scale.summary.diagnostics),'Browser-scale staged tail recovery differs');}
   checks.push('320,005 continuous valid samples survive tail recovery with bounded iteration and matching worker/fallback evidence');
   checks.push(...await runMlgShellTailChecks(partialFile));
+  checks.push(...await runRecordedTimeChecks());
+  if (typeof Worker === 'undefined') checks.push(await runStaleFallbackCheck());
   return { passed: checks.length, checks };
 }
 
@@ -97,4 +101,95 @@ async function runMlgShellTailChecks(file){
   }finally{globalThis.Worker=WorkerBefore;}
  }
  return checks;
+}
+
+async function runRecordedTimeChecks() {
+  const count = 320_005;
+  const file = new File([
+    recordedTimeMlg(count, i => i === 3 ? 999999 : 2 + Math.floor(i / 2) / 128, {
+      invalid: i => i === 3, incompleteTail: true,
+    }),
+  ], 'recorded-time-320k.mlg');
+  const fallback = await importMlgFile(file);
+  const index = fallback.recordIndex;
+  assert(index.offsets.length === count && index.headerTimeMs[1] !== 0 && index.timeMs[1] === 0,
+    'Recorded clock failed to retain all original positions and raw header time');
+  assert(index.rawTimestampTicks[3] === 3 && index.crcValid[3] === 0 && Number.isNaN(index.timeMs[3]),
+    'Untrusted Time steered the clock or changed the source CRC/tick');
+  const range = await fallback.channelData.readChannelRange('mlg:0', 0, 7);
+  assert(range.values[0] === 2 && range.values[1] === 2 && getTimeQueryIndex(range.timeMs).count(0, 0) === 2,
+    'Recorded Time measurements were overwritten or duplicate membership was lost');
+  assert(getTimeQueryIndex(range.timeMs).runAt(2) === getTimeQueryIndex(range.timeMs).runAt(4),
+    'Excluded record split the trusted clock run');
+  const tail = fallback.summary.diagnostics.find(d => d.code === 'mlg-incomplete-tail');
+  assert(tail?.incompleteTail.actualBytes === 4 && fallback.summary.source.sizeBytes === file.size,
+    'Recorded Time import lost the physical tail evidence');
+  if (typeof Worker !== 'undefined') {
+    const staged = importMlgFileStaged(file);
+    const provisional = await staged.indexed;
+    assert(provisional.recordIndex.timeMs === provisional.recordIndex.headerTimeMs, 'Unvalidated worker clock escaped as recorded authority');
+    staged.startValidation();
+    const { finalized } = await staged.validated;
+    assert(finalized.channelData !== provisional.channelData && finalized.summary.source.timePolicyFingerprint === fallback.summary.source.timePolicyFingerprint,
+      'Worker reused provisional ownership or selected a different clock policy');
+    assert(JSON.stringify(finalized.summary.diagnostics) === JSON.stringify(fallback.summary.diagnostics)
+      && finalized.recordIndex.timeMs.every((t, i) => Object.is(t, index.timeMs[i])),
+      'Final worker and fallback clocks or diagnostics differ');
+  }
+  const invalid = new File([recordedTimeMlg(2, i => i, {invalid: () => true})], 'untrusted.mlg');
+  let error;
+  try { await importMlgFile(invalid); } catch (failure) { error = failure; }
+  assert(error instanceof MlgFormatError && error.code === 'no-trusted-time', 'No-trusted-time recording was accepted');
+  if (typeof Worker !== 'undefined') {
+    const staged = importMlgFileStaged(invalid);
+    await staged.indexed;
+    staged.startValidation();
+    error = undefined;
+    try { await staged.validated; } catch (failure) { error = failure; }
+    assert(error instanceof MlgFormatError && error.code === 'no-trusted-time', 'Worker admitted an untrusted recording');
+  }
+  return [
+    '320,005 recorded-Time records keep native duplicate positions, CRC eligibility, raw header time and incomplete tail',
+    'Recorded-Time publication is atomic and refuses recordings without trusted time',
+  ];
+}
+
+async function runStaleFallbackCheck() {
+  const root = document.querySelector('#app');
+  const input = root.querySelector('input[accept^=".mlg"]');
+  const loaded = () => root.querySelector('.loaded-log strong').textContent;
+  const status = () => root.querySelector('.app-status').textContent;
+  const file = (name, invalid = false) => new File([
+    recordedTimeMlg(3, i => 2 + i / 128, {invalid: () => invalid}),
+  ], name);
+  const old = file('delayed-untrusted.mlg', true);
+  let release, started;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const reading = new Promise(resolve => { started = resolve; });
+  const read = old.arrayBuffer.bind(old);
+  old.arrayBuffer = async () => { started(); await blocked; return read(); };
+  const submit = candidate => {
+    Object.defineProperty(input, 'files', {configurable: true, value: {item: () => candidate}});
+    input.dispatchEvent(new Event('change', {bubbles: true}));
+  };
+  const previous = loaded();
+  try {
+    submit(old);
+    await reading;
+    assert(loaded() === previous, 'Fallback published an untrusted source before validation');
+    submit(file('accepted-recorded-time.mlg'));
+    const end = performance.now() + 5000;
+    while (loaded() !== 'accepted-recorded-time.mlg' || !status().startsWith('Ready')) {
+      assert(performance.now() < end, 'Replacement fallback did not reach Ready');
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    release();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert(loaded() === 'accepted-recorded-time.mlg' && status().startsWith('Ready'),
+      'Retired fallback failure overwrote the new source or status');
+  } finally {
+    release();
+    delete input.files;
+  }
+  return 'Fallback keeps the accepted source while validating and discards a superseded no-trusted-time failure';
 }

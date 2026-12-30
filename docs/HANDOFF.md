@@ -1,6 +1,6 @@
 # EpicScope — current handoff
 
-Updated 2026-11-10 (development continuation added; production baseline below remains historical). This is the **current continuation index**, not an independent runtime specification. Full prior handoff content was preserved in [the October archive](handoffs/ARCHIVE_THROUGH_2026-10-26.md).
+Recovery validation updated 2026-12-30. The production baseline below remains historical. This is the **current continuation index**. Full prior handoff content was preserved in [the October archive](handoffs/ARCHIVE_THROUGH_2026-10-26.md).
 
 ## Authority and change safety
 
@@ -8,7 +8,23 @@ Updated 2026-11-10 (development continuation added; production baseline below re
 
 Documentation-only maintenance must not alter application source, package dependencies, build/deploy workflows, tests, data, storage, parsing or ECU behavior. Keep known gaps as evidence/policy questions, not unverified bug claims. Historic branches and checkpoint instructions are not continuation authority.
 
-## Canonical time-authority implementation — checkpoint, 2026-11-12
+## Canonical time-authority recovery
+
+The [recovery validation record](reference/time-authority-implementation/RECOVERY_VALIDATION.md) covers reconstructed Stages 3–7. The [private Drive retrieval procedure](reference/time-authority-implementation/RECOVERY_VALIDATION.md#private-fixture-retrieval-in-codex-cloud) was verified in Codex Cloud for all three immutable originals at `b0fb6f243d00c8ffee01e1d1ba11f1137d3b16f2`. Historical INI/MSQ-dependent numerical validation is deferred pending exact input pairings. Follow the [manual acceptance checklist](reference/time-authority-implementation/RECOVERY_VALIDATION.md#manual-ui-acceptance) on the [recovery preview](https://pjawzk.github.io/EpicEFI-EpicScope/previews/pr-469/) from [draft PR #469](https://github.com/PJawZK/EpicEFI-EpicScope/pull/469).
+
+The [December 29 Cloud production replay](reference/time-authority-implementation/RECOVERY_VALIDATION.md#cloud-production-replay-on-2026-12-29) verified all three originals in staged and forced-fallback modes, including Diagnostics ZIPs, rendered graphs, cursor navigation and staged sidecar reuse. October 25 required a regular Chromium profile for sidecar build and reuse. Its isolated-profile sidecar write failed reproducibly and the automatic fallback retained correct clock, CRC, counter and tail findings. Manual acceptance still covers the exact reported marker interaction, original INI warning, saved scopes and source replacement, and target-machine responsiveness.
+
+The [final recovery correction](reference/time-authority-implementation/RECOVERY_VALIDATION.md#final-recovery-correction) keeps validation on the worker after isolated OPFS allocation failure, reduces repeated role-label normalization during Logger publication, and adds a graph diagnostic visibility toggle and expandable marker details. All nine production replays matched, with two extra October isolated-storage reproductions that left no partial sidecar. In the paired Chromium traces the longest October fallback renderer task fell from 2.39 s to 1.05 s. The [remaining manual checklist](reference/time-authority-implementation/RECOVERY_VALIDATION.md#manual-ui-acceptance) is the acceptance gate before merging.
+
+### Responsive diagnostic markers
+
+The Logger **Diagnostic markers** control includes **Auto**, **Strip**, and **Inline**. Auto is the default for saved workspaces without a placement preference. Auto measures each plot and switches to an upper diagnostic strip when there is room. Compact plots, including five stacked rows at ordinary heights, keep inline markers. The strip takes drawing space only while that plot has visible markers. Its category lanes keep simultaneous findings selectable at the same time coordinate. The preference is saved with the existing workspace settings.
+
+On the PR #469 preview, switch from a single graph to five stacked rows, maximize a row, restore it, and resize the graph area. Repeat at a smaller window size and with browser zoom. Check Auto and both explicit preferences, then hide markers or zoom to a section without events and confirm the strip disappears. Check marker details, hover, seek, playback, A/B and the Diagnostics ZIP. The historical INI/MSQ numerical gate remains deferred.
+
+The focused Chromium checks passed at normal scale, at an emulated 125% scale and with native Chromium page zoom at 125% in a 900 × 580 CSS-pixel viewport. They covered alignment and hit testing, per-graph resizing, five stacked rows, maximization and restoration, and hidden and offscreen markers.
+
+## Historical Stage 2 time-authority checkpoint — 2026-11-12
 
 The [implementation checkpoint](MLG_TIME_AUTHORITY_IMPLEMENTATION_CHECKPOINT.md) records completion of design item 2 only: both scanners preserve exact raw ticks/original header vector, retry grouping is independent of selected time, and a pure CRC-gated admission/fallback candidate resolver is covered by tests. **Recorded Time is not active.** Next is design item 3: eligibility/duplicate-safe queries and temporal calculations; only after that may import publication, migration and selected-clock markers be integrated. Checkpoint gates: 1,212 unit tests, 1,754 browser checks, typecheck/build and all-three-original admission/identity checks passed. Full activated redesign validation and manual UI acceptance are pending. No main merge; preserve this staged boundary and do not simply wire in the candidate array.
 

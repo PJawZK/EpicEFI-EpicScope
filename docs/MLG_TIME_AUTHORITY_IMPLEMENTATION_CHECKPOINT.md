@@ -2,6 +2,8 @@
 
 2026-11-12, `ui/idle-analyzer-html-integration`, implementation base `1848734363dbb2312366b32c10ebc888595e8cb3`.
 
+This is the historical Stage 2 checkpoint. The separate [recovery validation record](reference/time-authority-implementation/RECOVERY_VALIDATION.md) documents the reconstructed implementation.
+
 **Partial implementation; not activation or manual UI acceptance readiness.** No selected recorded-Time candidate is published by the application yet. Header-based Logger/analysis behavior remains in effect. No main merge.
 
 ## Sequence status

@@ -10,7 +10,7 @@ export function prepareIdleComparisonFile(file:File):IdleComparisonImportJob{
   const identity={id:`idle-b:${crypto.randomUUID()}`,displayName:file.name,format:'MLG',sizeBytes:file.size};
   if(!supportsStagedMlgWorker())return {ready:importMlgFile(file,identity),cancel(){/* Existing fallback parser has no abort API; owner rejects retired completion. */}};
   const handle=importMlgFileStaged(file,[],identity);
-  return {cancel:()=>handle.cancel(),ready:(async()=>{const indexed=await handle.indexed;handle.startValidation();const validated=await handle.validated;return {summary:{...indexed.summary,diagnostics:validated.diagnostics},channelData:indexed.channelData};})()};
+  return {cancel:()=>handle.cancel(),ready:(async()=>{await handle.indexed;handle.startValidation();return (await handle.validated).finalized;})()};
 }
 export interface IdleComparisonSourceState {readonly recording:IdleComparisonRecording|undefined;readonly loading:boolean;readonly message:string;readonly revision:number;}
 /** B-specific transactional lifetime. Old accepted bytes/selections remain authoritative on failure.

@@ -33,7 +33,7 @@ export function resolveMlgTimeCandidate(input: {
   readonly index: MlgRecordIndex;
   readonly fields: readonly MlgFieldDescriptor[];
   /** Values already decoded using the raw field's scale/transform, never INI roles. */
-  readonly recordedValues?: Float64Array;
+  readonly recordedValues?: Float64Array | undefined;
 }): MlgTimeResolution {
   const { index } = input, headerTimeMs = index.headerTimeMs ?? index.timeMs;
   const count = headerTimeMs.length;

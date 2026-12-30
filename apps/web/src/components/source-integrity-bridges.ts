@@ -1,5 +1,5 @@
 import { getTimeQueryIndex } from '../../../../core/log-model/time-query-index';
-import type { NumericChannelRange } from '../../../../core/log-model/log-types';
+import type { NumericChannelRange, SourceContinuityEvidence } from '../../../../core/log-model/log-types';
 
 interface BridgeEndpoint { readonly timeMs: number; readonly value: number }
 export interface IntegrityBridge { readonly before: BridgeEndpoint; readonly after: BridgeEndpoint }
@@ -18,6 +18,13 @@ function endpoint(range: NumericChannelRange, index: number): BridgeEndpoint | u
   if (timeMs === undefined || value === undefined || range.validity[index] !== 1
     || !Number.isFinite(timeMs) || !Number.isFinite(value)) return undefined;
   return { timeMs, value };
+}
+
+export function trustedNeighborBridge(range: NumericChannelRange, evidence: SourceContinuityEvidence): IntegrityBridge | undefined {
+  const before = endpoint(range, evidence.fromRecordIndex - range.startSampleIndex);
+  const after = endpoint(range, evidence.toRecordIndex - range.startSampleIndex);
+  if (before?.timeMs !== evidence.fromTimeMs || after?.timeMs !== evidence.toTimeMs || after.timeMs <= before.timeMs) return undefined;
+  return {before, after};
 }
 
 /** Draw-local traversal for nondecreasing marker times. No state survives a draw:

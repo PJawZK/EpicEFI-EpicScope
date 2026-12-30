@@ -12,7 +12,29 @@ export class TimeQueryIndex {
   readonly min: number;
   readonly max: number;
   readonly permutation: Uint32Array | undefined;
-  constructor(readonly times: Float64Array) {
+  private readonly eligible?: {
+    readonly index: TimeQueryIndex;
+    readonly original: Uint32Array;
+    readonly blockEnds: Uint32Array;
+  };
+
+  constructor(readonly times: Float64Array, eligibility?: Uint8Array) {
+    if (eligibility && eligibility.length !== times.length) throw new RangeError('Time eligibility must match source geometry');
+    if (eligibility && eligibility.some((value, i) => value !== 1 || !Number.isFinite(times[i]))) {
+      const original = Uint32Array.from(eligibility.keys()).filter(i => eligibility[i] === 1 && Number.isFinite(times[i]));
+      const index = new TimeQueryIndex(Float64Array.from(original, i => times[i]!));
+      const blockEnds = new Uint32Array(original.length);
+      let end = original.length;
+      for (let i = original.length - 1; i >= 0; i--) {
+        if (i + 1 < original.length && original[i]! + 1 !== original[i + 1]) end = i + 1;
+        blockEnds[i] = end;
+      }
+      this.eligible = {index, original, blockEnds};
+      this.min = index.min;
+      this.max = index.max;
+      this.runs = index.runs.map(run => ({start: original[run.start]!, end: original[run.end - 1]! + 1}));
+      return;
+    }
     const runs: TimeRun[] = []; let start = -1, min = Infinity, max = -Infinity;
     for (let i = 0; i < times.length; i++) {
       const t = times[i]!;
@@ -29,8 +51,24 @@ export class TimeQueryIndex {
       order.sort((a,b)=>times[a]!-times[b]!||a-b);this.permutation=order;
     }
   }
-  get monotonic(): boolean { return this.runs.length === 1 && this.runs[0]!.start===0 && this.runs[0]!.end===this.times.length; }
+  get monotonic(): boolean { return !this.eligible && this.runs.length === 1 && this.runs[0]!.start===0 && this.runs[0]!.end===this.times.length; }
+  private compactBound(sourceIndex: number): number {
+    const original = this.eligible!.original;
+    let lo = 0, hi = original.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (original[mid]! < sourceIndex) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
   bound(target:number, start:number, end:number, upper=false):number {
+    if (this.eligible) {
+      const compactEnd = this.compactBound(end);
+      const position = this.eligible.index.bound(target, this.compactBound(start), compactEnd, upper);
+      return position === compactEnd ? end : this.eligible.original[position]!;
+    }
     while(start<end){const mid=start+Math.floor((end-start)/2);if(this.times[mid]!<target||(upper&&this.times[mid]===target))start=mid+1;else end=mid;}return start;
   }
   private orderBound(target:number,upper=false):number {
@@ -38,10 +76,26 @@ export class TimeQueryIndex {
     while(lo<hi){const m=(lo+hi)>>>1,t=this.times[order[m]!]!;if(t<target||(upper&&t===target))lo=m+1;else hi=m;}return lo;
   }
   runAt(index:number):number|undefined {
+    if (this.eligible) {
+      const position = this.compactBound(index);
+      return this.eligible.original[position] === index ? this.eligible.index.runAt(position) : undefined;
+    }
     let lo=0,hi=this.runs.length;while(lo<hi){const m=(lo+hi)>>>1;if(this.runs[m]!.start<=index)lo=m+1;else hi=m;}
     const r=this.runs[lo-1];return r&&index<r.end?lo-1:undefined;
   }
   spans(startMs:number,endMs:number,neighbors=false):TimeSpan[] {
+    if (this.eligible) {
+      const {index, original, blockEnds} = this.eligible;
+      const spans: TimeSpan[] = [];
+      for (const span of index.spans(startMs, endMs, neighbors)) {
+        for (let i = span.start; i < span.end;) {
+          const end = Math.min(blockEnds[i]!, span.end);
+          spans.push({start: original[i]!, end: original[end - 1]! + 1, run: span.run});
+          i = end;
+        }
+      }
+      return spans;
+    }
     const lo=Math.min(startMs,endMs),hi=Math.max(startMs,endMs);if(Number.isNaN(lo)||Number.isNaN(hi))throw new RangeError('Invalid time query');
     if(lo<=this.min&&hi>=this.max)return this.runs.map((r,run)=>({...r,run}));
     if(this.permutation && !neighbors){
@@ -57,6 +111,7 @@ export class TimeQueryIndex {
   /** Membership count without allocating/copying selected indices. Used for source
    * continuity evidence, never as authorization for time-ordered calculations. */
   count(startMs:number,endMs:number,strict=false):number {
+    if (this.eligible) return this.eligible.index.count(startMs, endMs, strict);
     const lo=Math.min(startMs,endMs),hi=Math.max(startMs,endMs);
     if(Number.isNaN(lo)||Number.isNaN(hi))throw new RangeError('Invalid time query');
     if(this.permutation)return Math.max(0,this.orderBound(hi,!strict)-this.orderBound(lo,strict));
@@ -66,6 +121,12 @@ export class TimeQueryIndex {
     const spans=this.spans(startMs,endMs,neighbors);if(!spans.length)return {startSampleIndex:0,sampleCount:0};let start=Infinity,end=0;for(const s of spans){start=Math.min(start,s.start);end=Math.max(end,s.end);}return {startSampleIndex:start,sampleCount:end-start};
   }
   nearest(target:number,anchor?:number):number|undefined {
+    if (this.eligible) {
+      const position = anchor === undefined ? undefined : this.compactBound(anchor);
+      if (position !== undefined && this.eligible.original[position] !== anchor) return undefined;
+      const nearest = this.eligible.index.nearest(target, position);
+      return nearest === undefined ? undefined : this.eligible.original[nearest];
+    }
     if(!Number.isFinite(target)||target<this.min||target>this.max)return undefined;
     let best:number|undefined,distance=Infinity;
     const consider=(i:number)=>{const t=this.times[i];if(t===undefined||!Number.isFinite(t))return;const d=Math.abs(t-target);if(d<distance||(d===distance&&(best===undefined||t<this.times[best]!||(t===this.times[best]&&i<best)))){best=i;distance=d;}};
@@ -75,14 +136,71 @@ export class TimeQueryIndex {
   }
   /** Temporal calculation requires an explicit original anchor when runs overlap.
    * Without an anchor, nonmonotonic histories are not interpolation authority. */
-  bracket(target:number,anchor?:number):readonly [number,number]|undefined {
-    const k=this.monotonic?0:anchor===undefined?undefined:this.runAt(anchor),r=k===undefined?undefined:this.runs[k];
-    if(!r||!Number.isFinite(target)||target<this.times[r.start]!||target>this.times[r.end-1]!)return undefined;
-    if(anchor!==undefined&&anchor>=r.start&&anchor<r.end&&this.times[anchor]===target)return [anchor,anchor];
-    const i=this.bound(target,r.start,r.end);if(this.times[i]===target)return [i,i];if(i<=r.start||i>=r.end)return undefined;return [i-1,i];
+  bracket(target: number, anchor?: number): readonly [number, number] | undefined {
+    if (this.eligible) {
+      const position = anchor === undefined ? undefined : this.compactBound(anchor);
+      if (position !== undefined && this.eligible.original[position] !== anchor) return undefined;
+      const bracket = this.eligible.index.bracket(target, position);
+      return bracket && [this.eligible.original[bracket[0]]!, this.eligible.original[bracket[1]]!];
+    }
+    const runId = anchor === undefined ? (this.monotonic ? 0 : undefined) : this.runAt(anchor);
+    const run = runId === undefined ? undefined : this.runs[runId];
+    if (!run || !Number.isFinite(target)) return undefined;
+    const end = anchor === undefined ? run.end : anchor + 1;
+    if (target < this.times[run.start]! || target > this.times[end - 1]!) return undefined;
+    if (anchor !== undefined && this.times[anchor] === target) return [anchor, anchor];
+    const high = this.bound(target, run.start, end);
+    if (this.times[high] === target) return [high, high];
+    return high > run.start && high < end ? [high - 1, high] : undefined;
   }
 }
-export function getTimeQueryIndex(times:Float64Array):TimeQueryIndex {let index=indexes.get(times);if(!index){index=new TimeQueryIndex(times);indexes.set(times,index);}return index;}
+interface TimeGeometry {
+  readonly eligibility: Uint8Array;
+  readonly recovered: Uint8Array;
+}
+const geometries = new WeakMap<Float64Array, TimeGeometry>();
+
+export function registerTimeGeometry(times: Float64Array, eligibility: Uint8Array, recovered: Uint8Array): void {
+  if (eligibility.length !== times.length || recovered.length !== times.length) throw new RangeError('Time geometry length mismatch');
+  geometries.set(times, {eligibility, recovered});
+  indexes.delete(times);
+}
+
+export function sliceTimeAxis(times: Float64Array, start: number, end: number): Float64Array {
+  const slice = times.slice(start, end);
+  const geometry = geometries.get(times);
+  if (geometry) registerTimeGeometry(slice, geometry.eligibility.subarray(start, end), geometry.recovered.subarray(start, end));
+  return slice;
+}
+
+export function viewTimeAxis(times: Float64Array, start: number, end: number): Float64Array {
+  const view = times.subarray(start, end);
+  const geometry = geometries.get(times);
+  if (geometry) registerTimeGeometry(view, geometry.eligibility.subarray(start, end), geometry.recovered.subarray(start, end));
+  return view;
+}
+
+export function hasTimeGeometry(times: Float64Array): boolean {
+  return geometries.has(times);
+}
+
+export function isRecoveredTimeSlot(times: Float64Array, index: number): boolean {
+  return geometries.get(times)?.recovered[index] === 1;
+}
+
+export function canBridgeTimeSlots(times: Float64Array, left: number, right: number): boolean {
+  for (let i = left + 1; i < right; i++) if (!isRecoveredTimeSlot(times, i)) return false;
+  return true;
+}
+
+export function getTimeQueryIndex(times: Float64Array): TimeQueryIndex {
+  let index = indexes.get(times);
+  if (!index) {
+    index = new TimeQueryIndex(times, geometries.get(times)?.eligibility);
+    indexes.set(times, index);
+  }
+  return index;
+}
 
 /** Legacy temporal detectors cannot merge histories solely because timestamps
  * overlap. Order-independent aggregates can still consume all selected records. */
