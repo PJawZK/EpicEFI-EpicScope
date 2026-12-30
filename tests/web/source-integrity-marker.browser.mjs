@@ -114,7 +114,10 @@ export async function runSourceIntegrityMarkerChecks() {
     canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: markerX, clientY: markerY }));
     const notice = graph.element.querySelector('.graph-toast');
     const message = graph.element.querySelector('.graph-toast-message')?.textContent ?? '';
-    assert(message.includes('Imported log data issue') && message.includes('dotted bridge'), 'Marker click did not explain source/log corruption and bridge meaning');
+    const details = notice.querySelector('.graph-toast-details');
+    assert(message.includes('CRC exclusion') && !details.open, 'Marker did not show a compact category and collapsed details');
+    details.querySelector('summary').click();
+    assert(details.open && details.textContent.includes('dotted bridge'), 'Expanded marker lost technical evidence');
     assert(notice && !notice.hidden, 'Source-integrity explanation did not remain visible after marker press');
     checks.push('pressing the fixed warning marker opens a persistent source-data explanation');
 

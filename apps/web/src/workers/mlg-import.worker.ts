@@ -596,7 +596,7 @@ scope.onmessage = (event): void => {
         headerResult.fields.length,
         sidecarPlan.fieldPayloadBytes,
       );
-      const sidecarBuilder = existingSidecar
+      let sidecarBuilder = existingSidecar
         ? undefined
         : await createMlgColumnSidecarBuilder(
             importRequest.sourceIdentity.id,
@@ -607,6 +607,26 @@ scope.onmessage = (event): void => {
 
       const hardwareConcurrency = Math.max(1, globalThis.navigator?.hardwareConcurrency ?? 1);
       const validationMode = hardwareConcurrency >= 4 ? 'parallel' : 'serial';
+      let sidecarDiagnostic: ParserDiagnostic | undefined;
+      const optionalSidecar = sidecarBuilder && {
+        ...sidecarBuilder,
+        async append(batch: Parameters<MlgColumnSidecarBuilder['append']>[0]) {
+          const builder = sidecarBuilder;
+          if (!builder) return;
+          try {
+            await builder.append(batch);
+          } catch (error) {
+            sidecarBuilder = undefined;
+            sidecarDiagnostic = {
+              code: 'mlg-sidecar-write-failed',
+              severity: 'warning',
+              message: `MLG column sidecar write failed; using the original recording: ${error instanceof Error ? error.message : String(error)}`,
+              recoverable: true,
+            };
+            await builder.abort();
+          }
+        },
+      };
       let validation: MlgCrcValidationResult;
       try {
         validation = validationMode === 'parallel'
@@ -614,13 +634,13 @@ scope.onmessage = (event): void => {
               importRequest.file,
               headerResult.header,
               scanResult.records,
-              sidecarBuilder,
+              optionalSidecar,
             )
           : await validateMlgRecordCrcSerial(
               source,
               headerResult.header,
               scanResult.records,
-              sidecarBuilder,
+              optionalSidecar,
             );
       } catch (error) {
         await sidecarBuilder?.abort();
@@ -638,13 +658,12 @@ scope.onmessage = (event): void => {
             },
           }
         : undefined;
-      let sidecarFinishDiagnostic: ParserDiagnostic | undefined;
       if (sidecarBuilder) {
         try {
           sidecar = await sidecarBuilder.finish();
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          sidecarFinishDiagnostic = {
+          sidecarDiagnostic = {
             code: 'mlg-sidecar-finish-failed',
             severity: 'warning',
             message: `MLG column sidecar finalization failed: ${message}`,
@@ -660,7 +679,7 @@ scope.onmessage = (event): void => {
         [
           ...scanResult.diagnostics,
           ...validation.diagnostics,
-          ...(sidecarFinishDiagnostic ? [sidecarFinishDiagnostic] : []),
+          ...(sidecarDiagnostic ? [sidecarDiagnostic] : []),
         ],
         headerResult.header.recordLength,
       );

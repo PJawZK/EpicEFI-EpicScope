@@ -288,6 +288,10 @@ export function createGraphViewport(): GraphViewportController {
     <div class="graph-toast graph-toast--warning" role="status" aria-live="polite" hidden>
       <span class="graph-toast-icon" aria-hidden="true">!</span>
       <span class="graph-toast-message"></span>
+      <details class="graph-toast-details" hidden>
+        <summary>Technical details</summary>
+        <div class="graph-toast-evidence"></div>
+      </details>
     </div>
   `;
 
@@ -308,12 +312,17 @@ export function createGraphViewport(): GraphViewportController {
   let toastTimer: number | undefined;
   const showToast = (message: string): void => {
     if (toastTimer !== undefined) window.clearTimeout(toastTimer);
+    toast.classList.remove('graph-toast--diagnostic');
+    const details = toast.querySelector<HTMLDetailsElement>('.graph-toast-details');
+    if (details) details.hidden = true;
     toastMessage.textContent = message;
     toast.hidden = false;
     toast.classList.remove('graph-toast--leaving');
     toastTimer = window.setTimeout(() => {
+      if (toast.classList.contains('graph-toast--diagnostic')) return;
       toast.classList.add('graph-toast--leaving');
       window.setTimeout(() => {
+        if (toast.classList.contains('graph-toast--diagnostic')) return;
         toast.hidden = true;
         toast.classList.remove('graph-toast--leaving');
       }, 180);

@@ -550,6 +550,14 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
   let integrityDisposed = false;
   let integrityDiagnostics: readonly ParserDiagnostic[] | undefined;
   let integrityMarkers: readonly SourceIntegrityMarker[] = [];
+  let showIntegrityMarkers = true;
+  const renderIntegrityMarkers = (): void => {
+    const markers = showIntegrityMarkers ? integrityMarkers : [];
+    if (channelDataSource) {
+      for (const runtime of paneRuntimes) runtime.graph.setSourceIntegrity(channelDataSource, markers);
+    }
+    timeline.setSourceIntegrity(markers);
+  };
   const availabilityDiagnostics=new Map<string,readonly ParserDiagnostic[]>();
   let combinedIntegrityDiagnostics:readonly ParserDiagnostic[]=[];
   const publishDiagnostics = (value: readonly ParserDiagnostic[], expectedSource?: LogSourceIdentity): void => {
@@ -560,10 +568,7 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
       combinedIntegrityDiagnostics=value;
       integrityMarkers = sourceIntegrityMarkersFromDiagnostics(value);
     }
-    if (channelDataSource) {
-      for (const runtime of paneRuntimes) runtime.graph.setSourceIntegrity(channelDataSource, integrityMarkers);
-    }
-    timeline.setSourceIntegrity(integrityMarkers);
+    renderIntegrityMarkers();
     parserContext = { ...parserContext, sourceRevision: analysisDataRevision };
     diagnostics.setDiagnostics(combinedIntegrityDiagnostics);
     collectAvailability();
@@ -579,8 +584,8 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
     if(!changed)return;
     combinedIntegrityDiagnostics=[...integrityDiagnostics,...[...availabilityDiagnostics.values()].flat()];
     integrityMarkers=sourceIntegrityMarkersFromDiagnostics(combinedIntegrityDiagnostics);
-    for(const runtime of paneRuntimes)runtime.graph.setSourceIntegrity(channelDataSource,integrityMarkers);
-    timeline.setSourceIntegrity(integrityMarkers);diagnostics.setDiagnostics(combinedIntegrityDiagnostics);
+    renderIntegrityMarkers();
+    diagnostics.setDiagnostics(combinedIntegrityDiagnostics);
   };
   let logMarkers: readonly LogMarker[] = [];
   let channelPerformanceListener: ((performance: LoggerChannelPerformance) => void) | undefined;
@@ -595,6 +600,16 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
 
   const headerTools = document.createElement('div');
   headerTools.className = 'logger-header-tools';
+  const integrityToggle = document.createElement('button');
+  integrityToggle.type = 'button';
+  integrityToggle.className = 'graph-pane-action graph-diagnostic-markers';
+  integrityToggle.textContent = 'Diagnostic markers';
+  integrityToggle.setAttribute('aria-pressed', 'true');
+  integrityToggle.addEventListener('click', () => {
+    showIntegrityMarkers = !showIntegrityMarkers;
+    integrityToggle.setAttribute('aria-pressed', String(showIntegrityMarkers));
+    renderIntegrityMarkers();
+  });
 
   const layoutSelect = document.createElement('select');
   layoutSelect.className = 'graph-layout-select';
@@ -678,6 +693,7 @@ export function createLoggerPage(parserEvidence?: { readonly recorder: Observabi
     clearPaneButton,
     resetLayoutButton,
     resetChannelsButton,
+    integrityToggle,
   );
 
   const setShortcutPopoverOpen = (open: boolean): void => {

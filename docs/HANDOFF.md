@@ -1,6 +1,6 @@
 # EpicScope — current handoff
 
-Updated 2026-11-10 (development continuation added; production baseline below remains historical). This is the **current continuation index**, not an independent runtime specification. Full prior handoff content was preserved in [the October archive](handoffs/ARCHIVE_THROUGH_2026-10-26.md).
+Recovery validation updated 2026-12-30. The production baseline below remains historical. This is the **current continuation index**. Full prior handoff content was preserved in [the October archive](handoffs/ARCHIVE_THROUGH_2026-10-26.md).
 
 ## Authority and change safety
 
@@ -10,7 +10,11 @@ Documentation-only maintenance must not alter application source, package depend
 
 ## Canonical time-authority recovery
 
-The [recovery validation record](reference/time-authority-implementation/RECOVERY_VALIDATION.md) documents the reconstructed Stages 3–7 and the checks run on the separate recovery branch. All eight production import replays passed. Historical INI-dependent numerical validation is deferred until the two matching INIs and original tune inputs are available. Follow the [manual acceptance checklist](reference/time-authority-implementation/RECOVERY_VALIDATION.md#manual-ui-acceptance) on the [recovery preview](https://pjawzk.github.io/EpicEFI-EpicScope/previews/pr-469/) from [draft PR #469](https://github.com/PJawZK/EpicEFI-EpicScope/pull/469). Review large-log responsiveness and the remaining measurement limits alongside the functional checks.
+The [recovery validation record](reference/time-authority-implementation/RECOVERY_VALIDATION.md) covers reconstructed Stages 3–7. The [private Drive retrieval procedure](reference/time-authority-implementation/RECOVERY_VALIDATION.md#private-fixture-retrieval-in-codex-cloud) was verified in Codex Cloud for all three immutable originals at `b0fb6f243d00c8ffee01e1d1ba11f1137d3b16f2`. Historical INI/MSQ-dependent numerical validation is deferred pending exact input pairings. Follow the [manual acceptance checklist](reference/time-authority-implementation/RECOVERY_VALIDATION.md#manual-ui-acceptance) on the [recovery preview](https://pjawzk.github.io/EpicEFI-EpicScope/previews/pr-469/) from [draft PR #469](https://github.com/PJawZK/EpicEFI-EpicScope/pull/469).
+
+The [December 29 Cloud production replay](reference/time-authority-implementation/RECOVERY_VALIDATION.md#cloud-production-replay-on-2026-12-29) verified all three originals in staged and forced-fallback modes, including Diagnostics ZIPs, rendered graphs, cursor navigation and staged sidecar reuse. October 25 required a regular Chromium profile for sidecar build and reuse. Its isolated-profile sidecar write failed reproducibly and the automatic fallback retained correct clock, CRC, counter and tail findings. Manual acceptance still covers the exact reported marker interaction, original INI warning, saved scopes and source replacement, and target-machine responsiveness.
+
+The [final recovery correction](reference/time-authority-implementation/RECOVERY_VALIDATION.md#final-recovery-correction) keeps validation on the worker after isolated OPFS allocation failure, reduces repeated role-label normalization during Logger publication, and adds a graph diagnostic visibility toggle and expandable marker details. All nine production replays matched, with two extra October isolated-storage reproductions that left no partial sidecar. In the paired Chromium traces the longest October fallback renderer task fell from 2.39 s to 1.05 s. The [remaining manual checklist](reference/time-authority-implementation/RECOVERY_VALIDATION.md#manual-ui-acceptance) is the acceptance gate before merging.
 
 ## Historical Stage 2 time-authority checkpoint — 2026-11-12
 

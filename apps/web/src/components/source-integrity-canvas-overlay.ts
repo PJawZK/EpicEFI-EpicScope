@@ -54,6 +54,15 @@ function formatElapsedTime(timeMs: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`;
 }
 
+const markerPresentation = {
+  'corrupt-record': { label: 'CRC exclusion', glyph: '!' },
+  'timestamp-gap': { label: 'Clock discontinuity', glyph: 'Δ' },
+  'channel-unavailable': { label: 'Channel unavailable', glyph: 'i' },
+  'delivery-loss': { label: 'Delivery loss', glyph: '×' },
+  'recovered-retry': { label: 'Recovered retry', glyph: '↻' },
+  'cadence-observation': { label: 'Cadence observation', glyph: '·' },
+} satisfies Record<SourceIntegrityMarker['kind'], { label: string; glyph: string }>;
+
 export function markerExplanation(marker: SourceIntegrityMarker): string {
   const at = formatElapsedTime(marker.canonicalTimeMs??marker.timeMs);
 
@@ -116,6 +125,8 @@ export function createSourceIntegrityCanvasOverlay(
   const graphRoot = canvas.closest<HTMLElement>('.graph-viewport');
   const notice = graphRoot?.querySelector<HTMLElement>('.graph-toast');
   const noticeMessage = graphRoot?.querySelector<HTMLElement>('.graph-toast-message');
+  const details = graphRoot?.querySelector<HTMLDetailsElement>('.graph-toast-details');
+  const evidence = details?.querySelector<HTMLElement>('.graph-toast-evidence');
 
   const hideNotice = (): void => {
     if (!notice) return;
@@ -123,13 +134,20 @@ export function createSourceIntegrityCanvasOverlay(
     notice.classList.remove('graph-toast--leaving');
   };
 
-  const showPersistentNotice = (message: string): void => {
-    if (!notice || !noticeMessage) {
-      showMessage(message);
+  const showPersistentNotice = (marker: SourceIntegrityMarker): void => {
+    if (!notice || !noticeMessage || !details || !evidence) {
+      showMessage(markerExplanation(marker));
       return;
     }
-    noticeMessage.textContent = message;
+    const category = markerPresentation[marker.kind];
+    const at = formatElapsedTime(marker.canonicalTimeMs ?? marker.timeMs);
+    const count = marker.count > 1 ? ` · ${marker.count} occurrences` : '';
+    noticeMessage.textContent = `${category.label} · ${at}${count}`;
+    evidence.textContent = markerExplanation(marker);
+    details.open = false;
+    details.hidden = false;
     notice.hidden = false;
+    notice.classList.add('graph-toast--diagnostic');
     notice.classList.remove('graph-toast--leaving');
   };
 
@@ -144,7 +162,7 @@ export function createSourceIntegrityCanvasOverlay(
       event.clientY - rect.top,
     );
     if (!hit) return;
-    showPersistentNotice(markerExplanation(hit.marker));
+    showPersistentNotice(hit.marker);
   };
   canvas.addEventListener('click', onClick);
 
@@ -242,7 +260,7 @@ export function createSourceIntegrityCanvasOverlay(
         context.stroke();
 
         context.fillStyle = 'rgba(255, 221, 224, 0.98)';
-        context.fillText(marker.kind==='channel-unavailable'?'i':'!', markerX, markerY + 0.5);
+        context.fillText(markerPresentation[marker.kind].glyph, markerX, markerY + 0.5);
         nextTargets.push({ x: markerX, y: markerY, marker });
       }
 

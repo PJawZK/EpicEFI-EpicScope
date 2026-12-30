@@ -276,16 +276,19 @@ export async function createMlgColumnSidecarBuilder(
     // Quota estimates are advisory only.
   }
 
-  let dataFileHandle: OpfsFileHandle;
-  let access: OpfsSyncAccessHandle;
+  let openedAccess: OpfsSyncAccessHandle | undefined;
   try {
-    dataFileHandle = await directory.getFileHandle(DATA_FILE, { create: true });
+    const dataFileHandle = await directory.getFileHandle(DATA_FILE, { create: true });
     if (!dataFileHandle.createSyncAccessHandle) return undefined;
-    access = await dataFileHandle.createSyncAccessHandle();
-    access.truncate(estimatedBytes);
+    openedAccess = await dataFileHandle.createSyncAccessHandle();
+    openedAccess.truncate(estimatedBytes);
   } catch {
+    // A failed truncate can still leave an open handle and an incomplete file.
+    try { openedAccess?.close(); } catch { /* The storage context may already be gone. */ }
+    try { await directory.removeEntry(DATA_FILE); } catch { /* Missing or locked. */ }
     return undefined;
   }
+  const access = openedAccess;
 
   const laidOutStripes = plan.stripes.map((stripe, index) => {
     let storageOffset = 0;
@@ -313,7 +316,7 @@ export async function createMlgColumnSidecarBuilder(
   const abort = async (): Promise<void> => {
     if (aborted) return;
     aborted = true;
-    closeAccess();
+    try { closeAccess(); } catch { /* Still attempt to remove incomplete storage. */ }
     await removeManifest(directory);
     try {
       await directory.removeEntry(DATA_FILE);
@@ -355,9 +358,11 @@ export async function createMlgColumnSidecarBuilder(
         if (!stripe || !output) continue;
         const at = stripe.storageOffset + batch.firstIndex * stripe.widthBytes;
         const written = access.write(output, { at });
-        if (written != output.byteLength) {
+        if (written !== output.byteLength) {
+          // Chromium can expose a negative native file error as an unsigned count.
+          const result = written > 0x7fffffff && written <= 0xffffffff ? written | 0 : written;
           throw new RangeError(
-            `MLG sidecar stripe ${stripe.index} wrote ${written} bytes, expected ${output.byteLength}.`,
+            `MLG sidecar stripe ${stripe.index} write returned ${result} (raw ${written}); expected ${output.byteLength} bytes.`,
           );
         }
       }

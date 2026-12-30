@@ -36,6 +36,16 @@ export async function runChdlContinuityChecks(){
   canvas.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:rect.left+6+100/900*(rect.width-12),clientY:rect.top+rect.height/2+22}));
   const info=logger.element.querySelector('.graph-window:not([hidden]) .graph-toast');assert(!info.hidden&&info.textContent.includes('channel-unavailable')&&info.textContent.includes('original records 1 → 7'),'Blue channel-only graph marker lacks availability evidence');
   checks.push('blue channel-only marker is inspectable on its affected graph without a CRC classification');
+  const toggle=logger.headerTools.querySelector('.graph-diagnostic-markers');
+  toggle.click();
+  const inspect=()=>canvas.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:rect.left+6+100/900*(rect.width-12),clientY:rect.top+rect.height/2+22}));
+  inspect();
+  assert(info.hidden&&toggle.getAttribute('aria-pressed')==='false'&&logger.getParserDiagnosticsEvidence()===evidence,
+    'Hiding markers changed Parser evidence or left a graph hit target');
+  toggle.click();
+  inspect();
+  assert(!info.hidden&&toggle.getAttribute('aria-pressed')==='true','Showing markers did not restore the hit target');
+  checks.push('diagnostic marker visibility leaves authoritative Parser evidence intact');
  }finally{logger.disposeSourceIntegrity();logger.element.remove();}
  return {passed:checks.length,checks};
 }

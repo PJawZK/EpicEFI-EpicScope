@@ -159,6 +159,29 @@
   transform: translate(-50%, -5px);
 }
 
+.graph-toast--diagnostic {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  pointer-events: auto;
+}
+
+.graph-toast-details {
+  grid-column: 2;
+  min-width: 0;
+  font-weight: 400;
+}
+
+.graph-toast-details summary {
+  cursor: pointer;
+}
+
+.graph-toast-evidence {
+  max-height: 9rem;
+  overflow: auto;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+
 .graph-toast-icon {
   display: grid;
   place-items: center;
