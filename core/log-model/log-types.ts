@@ -89,6 +89,10 @@ export interface ParserDiagnostic {
   readonly timeAuthority?: TimeAuthorityProvenance;
 }
 
+export function isFileRecordingFormat(format: string | undefined): format is 'MLG' | 'ETL' {
+  return format === 'MLG' || format === 'ETL';
+}
+
 export interface LogSourceIdentity {
   readonly id: string;
   readonly displayName: string;

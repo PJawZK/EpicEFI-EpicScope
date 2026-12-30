@@ -2,6 +2,10 @@
 
 Recovery validation updated 2026-12-30. The production baseline below remains historical. This is the **current continuation index**. Full prior handoff content was preserved in [the October archive](handoffs/ARCHIVE_THROUGH_2026-10-26.md).
 
+## EpicTuner ETL development
+
+The ETL preview branch starts at production integration commit `23685d7`. It supports the observed EpicTuner 1.0.12 Zstandard/MLVLG v2 recording with admitted recorded Time. Both direct laptop uploads pass independent Zstandard and MLVLG integrity checks. December 28 matches the reported EpicTuner sample count and duration. The large-file implementation streams verified frames into OPFS and reuses the established MLG index and recorded-Time policy. Browser measurements and manual acceptance status are in the validation record. Earlier corrupted transfers remain separately documented as negative controls. The preview also flushes pending source-specific range saves on unload. See the [ETL evidence, limits, and acceptance checklist](reference/epictuner-etl/VALIDATION.md). [Draft PR #470](https://github.com/PJawZK/EpicEFI-EpicScope/pull/470) · [Browser preview](https://pjawzk.github.io/EpicEFI-EpicScope/previews/pr-470/)
+
 ## Integration baseline for native ETL
 
 The recovery and Idle Analyzer integration carries forward approved recovery commit `10f5360` and its Idle Analyzer ancestor `ea2da15`. The merge also preserves main's separate VE provenance handoff at `20791b6`. This is the baseline for ETL work.

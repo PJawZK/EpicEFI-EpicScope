@@ -6,6 +6,13 @@ import type { MlgHeader } from './mlg-format';
 const STANDARD_BLOCK_TYPE = 0;
 const MARKER_BLOCK_TYPE = 1;
 export const BLOCK_HEADER_LENGTH = 4;
+export const ETL_MAX_INDEXED_BLOCKS = 2_000_000;
+
+export function assertMlgIndexCapacity(count: number, limit: number | undefined): void {
+  if (limit !== undefined && count > limit) {
+    throw new RangeError(`ETL exceeds the ${limit.toLocaleString()} indexed block limit.`);
+  }
+}
 const MARKER_BLOCK_LENGTH = 54;
 const MARKER_MESSAGE_LENGTH = 50;
 const TIMESTAMP_MODULUS = 65_536;
@@ -43,6 +50,7 @@ export interface MlgRecordScanResult {
 
 export interface MlgRecordScanOptions {
   readonly validateCrc?: boolean;
+  readonly maxIndexedBlocks?: number;
   /** Strict by default; file import may retain an indexed prefix at physical EOF. */
   readonly incompleteTail?: 'reject' | 'retain-complete-records';
   readonly onGeneralRecord?: (view: DataView, payloadOffset: number, recordIndex: number) => void;
@@ -400,7 +408,8 @@ async function tryScanFixedRecords(
   source: RandomAccessByteSource,
   header: MlgHeader,
   validateCrc: boolean,
-  onFixedRecordChunk?: MlgRecordScanOptions['onFixedRecordChunk'],
+  onFixedRecordChunk: MlgRecordScanOptions['onFixedRecordChunk'],
+  maxIndexedBlocks: number | undefined,
 ): Promise<MlgRecordScanResult | undefined> {
   const now = (): number => globalThis.performance?.now() ?? Date.now();
   const recordLength = header.recordLength;
@@ -412,6 +421,7 @@ async function tryScanFixedRecords(
   }
 
   const recordCount = dataLength / blockLength;
+  assertMlgIndexCapacity(recordCount, maxIndexedBlocks);
   const offsets = new Float64Array(recordCount);
   const times = new Float64Array(recordCount);
   const rawTimestampTicks = new Uint16Array(recordCount);
@@ -555,7 +565,8 @@ async function scanMlgRecordsGeneral(
   header: MlgHeader,
   validateCrc: boolean,
   incompleteTail: MlgRecordScanOptions['incompleteTail'],
-  onGeneralRecord?: MlgRecordScanOptions['onGeneralRecord'],
+  onGeneralRecord: MlgRecordScanOptions['onGeneralRecord'],
+  maxIndexedBlocks: number | undefined,
 ): Promise<MlgRecordScanResult> {
   const offsets = new GrowingFloat64Buffer();
   const times = new GrowingFloat64Buffer();
@@ -632,6 +643,7 @@ async function scanMlgRecordsGeneral(
 
       if (chunk.byteLength - cursor < BLOCK_HEADER_LENGTH) break;
 
+      assertMlgIndexCapacity(standardRecordIndex + markers.length + 1, maxIndexedBlocks);
       const blockType = chunk[cursor] ?? -1;
       const counter = chunk[cursor + 1] ?? 0;
       const rawTimestamp = ((chunk[cursor + 2] ?? 0) << 8) | (chunk[cursor + 3] ?? 0);
@@ -818,8 +830,8 @@ export async function scanMlgRecords(
   options: MlgRecordScanOptions = {},
 ): Promise<MlgRecordScanResult> {
   const validateCrc = options.validateCrc ?? true;
-  const fixed = await tryScanFixedRecords(source, header, validateCrc, options.onFixedRecordChunk);
-  const result = fixed ?? await scanMlgRecordsGeneral(source, header, validateCrc, options.incompleteTail, options.onGeneralRecord);
+  const fixed = await tryScanFixedRecords(source, header, validateCrc, options.onFixedRecordChunk, options.maxIndexedBlocks);
+  const result = fixed ?? await scanMlgRecordsGeneral(source, header, validateCrc, options.incompleteTail, options.onGeneralRecord, options.maxIndexedBlocks);
 
   if (!validateCrc) return result;
 

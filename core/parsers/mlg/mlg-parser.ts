@@ -14,7 +14,7 @@ import { MlgNumericChannelDataSource } from './mlg-channel-data';
 import type { MlgFieldDescriptor, MlgHeader } from './mlg-format';
 import { parseMlgHeader } from './mlg-header';
 import { annotateMlgSourceIntegrityDiagnostics } from './mlg-integrity';
-import { scanMlgRecords, type MlgRecordIndex } from './mlg-records';
+import { ETL_MAX_INDEXED_BLOCKS, scanMlgRecords, type MlgRecordIndex } from './mlg-records';
 
 export interface MlgParsePerformance {
   readonly scanMode: 'fixed' | 'general';
@@ -74,7 +74,8 @@ export async function parseMlg(
 
   const capture = (options.prepareTimeAuthority || options.activateTimeAuthority) ? createMlgTimeCapture(headerResult.fields) : undefined;
   const scanStart = now();
-  const scanResult = await scanMlgRecords(source, headerResult.header, {...capture?.options, incompleteTail: options.incompleteTail ?? 'reject'});
+  const scanResult = await scanMlgRecords(source, headerResult.header, {...capture?.options, incompleteTail: options.incompleteTail ?? 'reject',
+    ...(sourceIdentity.format === 'ETL' ? {maxIndexedBlocks:ETL_MAX_INDEXED_BLOCKS} : {})});
   const recordScanMs = now() - scanStart;
 
   const finalizeStart = now();

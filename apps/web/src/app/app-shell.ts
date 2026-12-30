@@ -28,6 +28,7 @@ import { type TuneModel } from '../../../../core/tune/tune-model';
 import { PersistenceFormatError } from '../../../../core/persistence/versioned-artifact';
 import { importIniFile } from '../adapters/ini-file-import';
 import { importMlgFile } from '../adapters/mlg-file-import';
+import { completeRecordingImport, isEtlFile, prepareRecordingFile } from '../adapters/recording-file-input';
 import { clearPersistentChannelCache } from '../adapters/persistent-channel-cache';
 import {
   importMlgFileStaged,
@@ -91,10 +92,15 @@ export function mountAppShell(root: HTMLElement): void {
 
   const sourceLoadOperations = new WeakMap<object, string>();
   let activeSourceLoad: Operation | undefined;
+  let activeRecordingPreparation: AbortController | undefined;
   const finishSourceLoad = (operation: Operation | undefined, outcome: 'success' | 'failure' | 'cancelled' | 'superseded'): void => {
     if (!operation) return;
     if (!operation.finish(outcome)) operation.staleCompletion('load-completion-after-terminal');
-    if (activeSourceLoad === operation) activeSourceLoad = undefined;
+    if (activeSourceLoad === operation) {
+      activeSourceLoad = undefined;
+      activeRecordingPreparation?.abort();
+      activeRecordingPreparation = undefined;
+    }
   };
   const loggerPage = createLoggerPage({ recorder, sourceContext: source => ({ sourceIdentity: source.id, ...(sourceLoadOperations.has(source) ? { operationId: sourceLoadOperations.get(source)! } : {}) }) });
   const analyzerPage = createAnalyzerPage(recorder);
@@ -225,7 +231,7 @@ export function mountAppShell(root: HTMLElement): void {
             <small>Choose the source to add to the current workspace.</small>
           </div>
           <button type="button" class="open-log source-load-button" data-load-state="idle" role="menuitem">
-            <strong>Open Log…</strong><small>MLG recorded log</small>
+            <strong>Open Log…</strong><small>MLG or EpicTuner ETL</small>
           </button>
           <button type="button" class="load-ini source-load-button" data-load-state="idle" role="menuitem">
             <strong>Load INI…</strong><small>Firmware channel catalog</small>
@@ -460,9 +466,9 @@ export function mountAppShell(root: HTMLElement): void {
 
   const fileInput = document.createElement('input');
   fileInput.type = 'file';
-  fileInput.accept = '.mlg,application/octet-stream';
+  fileInput.accept = '.mlg,.etl,application/octet-stream';
   fileInput.hidden = true;
-  fileInput.setAttribute('aria-label', 'Open MLG log');
+  fileInput.setAttribute('aria-label', 'Open MLG or ETL recording');
 
   const iniInput = document.createElement('input');
   iniInput.type = 'file';
@@ -849,22 +855,25 @@ export function mountAppShell(root: HTMLElement): void {
     if (workspaceSaveTimer !== undefined) window.clearTimeout(workspaceSaveTimer);
     workspaceSaveTimer = window.setTimeout(() => {
       workspaceSaveTimer = undefined;
-      if (!activeWorkspaceSource || workspacePersistenceBlocked) return;
-      try {
-        workspaceStorage.save(activeWorkspaceSource, captureWorkspaceState());
-        setPersistenceStatus(
-          `Workspace structure saved · log view saved for ${activeWorkspaceSource.displayName}.`,
-        );
-        forgetWorkspaceButton.disabled = false;
-      } catch (error) {
-        workspacePersistenceBlocked = true;
-        setPersistenceStatus(
-          error instanceof Error
-            ? `Log-specific save unavailable: ${error.message}`
-            : 'Log-specific save unavailable.',
-        );
+      const failure = persistActiveLogWorkspace();
+      if (failure) setPersistenceStatus(failure);
+      else if (activeWorkspaceSource) {
+        setPersistenceStatus(`Workspace structure saved · log view saved for ${activeWorkspaceSource.displayName}.`);
       }
     }, 250);
+  };
+
+  const persistActiveLogWorkspace = (): string | undefined => {
+    if (!activeWorkspaceSource || workspacePersistenceBlocked) return;
+    try {
+      workspaceStorage.save(activeWorkspaceSource, captureWorkspaceState());
+      forgetWorkspaceButton.disabled = false;
+    } catch (error) {
+      workspacePersistenceBlocked = true;
+      return error instanceof Error
+        ? `Log-specific save unavailable: ${error.message}`
+        : 'Log-specific save unavailable.';
+    }
   };
 
   const loadPersistedWorkspace = async (source: LogSourceIdentity): Promise<boolean> => {
@@ -1303,7 +1312,7 @@ export function mountAppShell(root: HTMLElement): void {
       );
       workspaceRestore = restoreWorkspaceSnapshot(rawWorkspaceForOpenLog);
       parserStatus.textContent =
-        `LOG-MLG · ${currentRawLog.summary.channels.length.toLocaleString()} raw log channels · INI unloaded`;
+        `LOG-${currentRawLog.summary.source.format} · ${currentRawLog.summary.channels.length.toLocaleString()} raw log channels · INI unloaded`;
       appStatus.textContent = `${unloadedSourceName} unloaded · raw log channels active`;
     } else {
       workspaceRestore = restoreWorkspaceSnapshot(stableWorkspaceBeforeUnload);
@@ -1620,11 +1629,24 @@ export function mountAppShell(root: HTMLElement): void {
 
   const detachRecordedSource = (): void => {
     const source = currentRawLog?.summary.source;
-    if (!source || source.format === 'TS-SHIM') return;
+    if (!source) {
+      if (activeSourceLoad) {
+        finishSourceLoad(activeSourceLoad, 'cancelled');
+        activeStagedImport?.cancel();
+        activeStagedImport = undefined;
+        setSourceLoadState(openButton, 'idle', 'No recorded log loaded.');
+        appStatus.textContent = 'Recording import cancelled';
+        parserStatus.textContent = 'LOG-MLG · no recorded log loaded';
+      }
+      return;
+    }
+    if (source.format === 'TS-SHIM') return;
 
+    let saveFailure: string | undefined;
     if (workspaceSaveTimer !== undefined) {
       window.clearTimeout(workspaceSaveTimer);
       workspaceSaveTimer = undefined;
+      saveFailure = persistActiveLogWorkspace();
     }
     if (activeSourceLoad) finishSourceLoad(activeSourceLoad, 'cancelled');
     activeStagedImport?.cancel();
@@ -1634,11 +1656,9 @@ export function mountAppShell(root: HTMLElement): void {
       applicationWorkspaceStorage.save(captureWorkspaceState());
       applicationWorkspacePersistenceBlocked = false;
     } catch (error) {
-      setPersistenceStatus(
-        error instanceof Error
-          ? `Recorded log unloaded, but reusable workspace could not be saved: ${error.message}`
-          : 'Recorded log unloaded, but reusable workspace could not be saved.',
-      );
+      saveFailure ??= error instanceof Error
+        ? `Recorded log unloaded, but reusable workspace could not be saved: ${error.message}`
+        : 'Recorded log unloaded, but reusable workspace could not be saved.';
     }
 
     currentRawLog = undefined;
@@ -1672,7 +1692,7 @@ export function mountAppShell(root: HTMLElement): void {
         ? `INI · ${activeIniCatalog.entries.length.toLocaleString()} catalog channels · no recorded log`
         : 'LOG-MLG · no recorded log loaded';
     publishAnalysisInputs();
-    setPersistenceStatus('Recorded log released · INI, MSQ, reusable workspace and runtime diagnostics retained.');
+    setPersistenceStatus(saveFailure ?? 'Recorded log released · INI, MSQ, reusable workspace and runtime diagnostics retained.');
     resetWorkspaceHistory();
   };
 
@@ -1812,6 +1832,7 @@ export function mountAppShell(root: HTMLElement): void {
   // presentation identical; only the staged path has a separate validating state.
   const setValidatedMlgLoadStatus = (
     sourceName: string,
+    format: string,
     version: number,
     recordCount: number,
     diagnostics: ImportedLogSummary['diagnostics'],
@@ -1831,7 +1852,8 @@ export function mountAppShell(root: HTMLElement): void {
     appStatus.textContent = (unrecoveredCrcCount > 0
       ? `Ready · ${unrecoveredCrcCount.toLocaleString()} unrecovered CRC record${unrecoveredCrcCount === 1 ? '' : 's'}`
       : 'Ready') + tailStatus;
-    parserStatus.textContent = `MLG v${version} · ${recordCount.toLocaleString()} records · ${crcStatus} · local only${tailStatus}${clockStatus}`;
+    const wireFormat = format === 'ETL' ? `ETL · MLVLG v${version} payload` : `MLG v${version}`;
+    parserStatus.textContent = `${wireFormat} · ${recordCount.toLocaleString()} records · ${crcStatus} · local only${tailStatus}${clockStatus}`;
   };
 
   const recordFullLoad = async (
@@ -1839,6 +1861,7 @@ export function mountAppShell(root: HTMLElement): void {
     parsed: Awaited<ReturnType<typeof importMlgFile>>,
     operation: Operation | undefined,
     staged?: StagedValidatedMlgFile,
+    preparationMs = 0,
   ): Promise<void> => {
     const now = (): number => globalThis.performance?.now() ?? Date.now();
     modeChip.dataset.loggerSource = 'recorded';
@@ -1870,7 +1893,7 @@ export function mountAppShell(root: HTMLElement): void {
       fileSizeBytes: parsed.summary.source.sizeBytes ?? file.size,
       recordCount: parsed.recordIndex.offsets.length,
       channelCount: parsed.summary.channels.length,
-      importTotalMs: parsed.importTotalMs,
+      importTotalMs: parsed.importTotalMs + preparationMs,
       headerMs: parsed.performance.headerMs,
       headerReadMs: parsed.performance.headerReadMs,
       headerCpuMs: parsed.performance.headerCpuMs,
@@ -1919,6 +1942,7 @@ export function mountAppShell(root: HTMLElement): void {
     loadedLog.textContent = parsed.summary.source.displayName;
     setValidatedMlgLoadStatus(
       parsed.summary.source.displayName,
+      parsed.summary.source.format,
       parsed.header.version,
       parsed.recordIndex.offsets.length,
       parsed.summary.diagnostics,
@@ -1961,18 +1985,23 @@ export function mountAppShell(root: HTMLElement): void {
     });
     if (!operation) return;
     activeSourceLoad = operation;
+    const preparation = new AbortController();
+    activeRecordingPreparation = preparation;
+    const format = isEtlFile(file) ? 'ETL' : 'MLG';
     setSourceLoadState(openButton, 'loading', `Loading ${file.name}`);
     openButton.disabled = false;
-    appStatus.textContent = 'Indexing log…';
-    parserStatus.textContent = 'LOG-MLG · reading local file';
+    appStatus.textContent = format === 'ETL' ? 'Decoding EpicTuner ETL…' : 'Indexing log…';
+    parserStatus.textContent = `LOG-${format} · reading local file`;
 
     const run = async (): Promise<void> => {
       let stagedResult: StagedValidatedMlgFile | undefined;
       try {
+        const input = await prepareRecordingFile(file, preparation.signal);
+        if (activeSourceLoad !== operation) return;
         if (supportsStagedMlgWorker()) {
           try {
             const before = captureWorkspaceState();
-            const staged = importMlgFileStaged(file, priorityCaptureSelectorsForWorkspace(before));
+            const staged = importMlgFileStaged(input.file, priorityCaptureSelectorsForWorkspace(before), input.identity);
             activeStagedImport = staged;
             const indexed = await staged.indexed;
             if (activeSourceLoad !== operation) return;
@@ -1999,12 +2028,12 @@ export function mountAppShell(root: HTMLElement): void {
             activeStagedImport = undefined;
             recorder.record({ recordKind: 'event', subsystem: 'source', component: 'log-import', name: 'source.load.worker-fallback', origin: 'system', ...(operation ? { operationId: operation.id } : {}) });
             appStatus.textContent = 'Worker unavailable · using main thread…';
-            parserStatus.textContent = 'LOG-MLG · worker fallback';
+            parserStatus.textContent = `LOG-${format} · worker fallback`;
           }
         }
-        const parsed = stagedResult?.finalized ?? await importMlgFile(file);
+        const parsed = completeRecordingImport(stagedResult?.finalized ?? await importMlgFile(input.file, input.identity, input.etl ? preparation.signal : undefined), input);
         if (activeSourceLoad !== operation) return;
-        await recordFullLoad(file, parsed, operation, stagedResult);
+        await recordFullLoad(file, parsed, operation, stagedResult, input.etl?.preparationMs);
         if (activeSourceLoad !== operation) return;
         finishSourceLoad(operation, 'success');
         activeStagedImport = undefined;
@@ -2019,7 +2048,7 @@ export function mountAppShell(root: HTMLElement): void {
         }
         setSourceLoadState(openButton, 'issue', `Log import failed: ${message}`);
         appStatus.textContent = 'Import failed';
-        parserStatus.textContent = 'LOG-MLG · parser error';
+        parserStatus.textContent = `LOG-${format} · parser error`;
       }
     };
     void run();

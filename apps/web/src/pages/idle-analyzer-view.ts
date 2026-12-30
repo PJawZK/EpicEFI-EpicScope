@@ -1,3 +1,4 @@
+import { isFileRecordingFormat } from '../../../../core/log-model/log-types';
 import {createIdleComparisonSourceView} from './idle-comparison-source-view';
 import type { TuneModel } from '../../../../core/tune/tune-model';
 import { createIdleTuneContextView } from './idle-tune-context-view';
@@ -143,7 +144,7 @@ export function createIdleAnalyzerView(observability?: ObservabilityRecorder) {
       <label>Sag threshold (RPM)<input type="number" data-idle="recovery-sag" value="100" min="0" step="any"></label><label>Settled band ± RPM<input type="number" data-idle="recovery-band" value="40" min="0" step="any"></label><label>Settling dwell (ms)<input type="number" data-idle="recovery-dwell" value="500" min="0" step="any"></label><label>Maximum observation gap (ms)<input type="number" data-idle="recovery-gap" value="150" min="0" step="any"></label>
       <p>User references, not firmware limits. Recovery is onset to first in-band observation of a confirmed sampled dwell. Invalid data, scope boundaries, time discontinuities and physical-loss markers break runs. Incomplete events remain censored. A recorded sag does not prove an external load.</p></div></details>
     <details class="idle-setup" data-idle="setup"><summary>Channels and manual region</summary><div class="idle-setup-body">
-      <span data-idle="source">Load a recorded MLG through Open Log.</span><label>RPM <select data-idle="rpm" aria-label="Idle RPM channel"></select></label>
+      <span data-idle="source">Load a recorded MLG or ETL through Open Log.</span><label>RPM <select data-idle="rpm" aria-label="Idle RPM channel"></select></label>
       <label>Idle target <select data-idle="target" aria-label="Idle target channel"></select></label>
       <label>Base request <select data-idle="basePosition" aria-label="Idle base request channel"></select></label>
       <label>Applied correction <select data-idle="closedLoop" aria-label="Idle applied correction channel"></select></label>
@@ -343,7 +344,7 @@ export function createIdleAnalyzerView(observability?: ObservabilityRecorder) {
   };
   const manageRegion = (action: IdleRegionAction) => {
     try {
-      if (context.source?.descriptor?.format !== 'MLG') throw new Error('Load a recorded MLG before managing regions.');
+      if (!isFileRecordingFormat(context.source?.descriptor?.format)) throw new Error('Load a recorded MLG or ETL before managing regions.');
       if (action.type === 'focus') {
         focusId = action.id; renderRegionControls(); renderTimeline();
         if (scopeValue === 'viewed') {
@@ -389,7 +390,7 @@ export function createIdleAnalyzerView(observability?: ObservabilityRecorder) {
   const renderTimeline = () => {
     const extent = context.sourceTimeRange, bounds = selectedBounds();
     const track = field('range-track'), band = field('scope-band'), edit = field('edit-band');
-    const usable = context.source?.descriptor?.format === 'MLG' && !!extent && Number.isFinite(extent.startMs) && Number.isFinite(extent.endMs) && extent.endMs > extent.startMs;
+    const usable = isFileRecordingFormat(context.source?.descriptor?.format) && !!extent && Number.isFinite(extent.startMs) && Number.isFinite(extent.endMs) && extent.endMs > extent.startMs;
     track.setAttribute('aria-disabled', String(!usable || !context.setAnalysisRange));
     field('timeline-bounds').textContent = usable ? `${(extent!.startMs / 1000).toFixed(2)}–${(extent!.endMs / 1000).toFixed(2)} s · ${scopeSelect.selectedOptions[0]?.textContent ?? 'Full Log'}` : 'Source unavailable';
     band.hidden = !usable || !bounds; edit.hidden = true;
@@ -432,7 +433,7 @@ export function createIdleAnalyzerView(observability?: ObservabilityRecorder) {
   };
   const rangeInteraction = installAnalyzerRangeInteraction({
     track: field('range-track'), band: field('edit-band'), start: field('range-a'), end: field('range-b'), signal: events.signal,
-    getState: () => active && !disposed && context.source?.descriptor?.format === 'MLG' ? { context, editing: scopeValue === 'ab' } : undefined,
+    getState: () => active && !disposed && isFileRecordingFormat(context.source?.descriptor?.format) ? { context, editing: scopeValue === 'ab' } : undefined,
     render: () => { if (active && !disposed) renderTimeline(); },
     commit: commitRange,
   });
@@ -712,7 +713,7 @@ export function createIdleAnalyzerView(observability?: ObservabilityRecorder) {
     startInput.value = bounds ? String(bounds.startMs / 1000) : '';
     endInput.value = bounds ? String(bounds.endMs / 1000) : '';
     const descriptor = context.source?.descriptor;
-    field('source').textContent = descriptor ? `${descriptor.displayName} · ${descriptor.format} · ${context.source!.sampleCount.toLocaleString()} indexed records` : 'Load a recorded MLG through Open Log (source metadata unavailable).';
+    field('source').textContent = descriptor ? `${descriptor.displayName} · ${descriptor.format} · ${context.source!.sampleCount.toLocaleString()} indexed records` : 'Load a recorded MLG or ETL through Open Log (source metadata unavailable).';
     loggerButton.disabled = !context.openRangeInLogger || !bounds;
     syncMappingNote(); renderQualificationControls();
     renderRegionControls(); renderTimeline();
@@ -721,7 +722,7 @@ export function createIdleAnalyzerView(observability?: ObservabilityRecorder) {
     if (!active || disposed) return;
     const source = context.source;
     const bounds = selectedBounds();
-    if (!source || source.descriptor?.format !== 'MLG' || !bounds || !Number.isFinite(bounds.startMs) || !Number.isFinite(bounds.endMs) || bounds.endMs <= bounds.startMs || !rpmId) {
+    if (!source || !isFileRecordingFormat(source.descriptor?.format) || !bounds || !Number.isFinite(bounds.startMs) || !Number.isFinite(bounds.endMs) || bounds.endMs <= bounds.startMs || !rpmId) {
       generation += 1; pendingKey = undefined; clear(); runButton.disabled = false;
       status(scopeValue === 'viewed' && !bounds ? 'Select a managed region for Viewed region analysis.' : 'Load a recorded source with RPM units and select a nonzero region.'); return;
     }
@@ -786,7 +787,7 @@ export function createIdleAnalyzerView(observability?: ObservabilityRecorder) {
     if (!active || disposed || discoveryPending) return;
     const options = candidateOptions(), source = context.source, bounds = context.sourceTimeRange;
     if (!options) { showDiscovery('Enter a positive RPM ceiling and minimum duration.'); return; }
-    if (!source || source.descriptor?.format !== 'MLG' || !bounds || !rpmId) { showDiscovery('Load recorded RPM evidence before discovering candidates.'); return; }
+    if (!source || !isFileRecordingFormat(source.descriptor?.format) || !bounds || !rpmId) { showDiscovery('Load recorded RPM evidence before discovering candidates.'); return; }
     let plan:ReturnType<typeof qualificationPlan>;
     try {plan=qualificationPlan(true);}catch(error){showDiscovery(error instanceof Error?error.message:'Qualification unavailable');return;}
     const key = discoveryKey(options);
@@ -879,7 +880,7 @@ export function createIdleAnalyzerView(observability?: ObservabilityRecorder) {
       status('Enter a finite start < end inside the recorded source extent. Previous region retained.'); return;
     }
     try {
-      if (context.source?.descriptor?.format !== 'MLG') throw new Error('Load a recorded MLG before adding a manual region.');
+      if (!isFileRecordingFormat(context.source?.descriptor?.format)) throw new Error('Load a recorded MLG or ETL before adding a manual region.');
       const region = regionSession.add({ startMs, endMs }); manualId = region.id; focusId = region.id;
       scopeValue = 'manual'; configure(context); void analyze();
     } catch (error) { status(error instanceof Error ? error.message : 'Manual region rejected.'); }
