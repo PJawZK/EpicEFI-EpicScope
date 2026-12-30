@@ -1,3 +1,4 @@
+import { toApplicationWorkspaceState } from '../state/application-workspace-persistence';
 import type { ObservabilityRecorder } from '../observability/recorder';
 import { createOwnerEvidence, ownerFailureReason } from '../observability/producers/owner';
 import type { LogSourceIdentity } from '../../../../core/log-model/log-types';
@@ -15,7 +16,7 @@ function storageKey(source: LogSourceIdentity): string {
 }
 
 export interface WorkspaceLocalStorageAdapter {
-  load(source: LogSourceIdentity): PersistedWebWorkspacePayload | undefined;
+  load(source: LogSourceIdentity, options?: { readonly channelPrioritiesOnly: boolean }): PersistedWebWorkspacePayload | undefined;
   save(source: LogSourceIdentity, workspace: WebWorkspaceState): void;
   remove(source: LogSourceIdentity): void;
 }
@@ -28,14 +29,32 @@ export function createWorkspaceLocalStorageAdapter(
   // Resolve browser storage at operation time so caller error handling also
   // covers a throwing localStorage getter and a later retry can recover.
   return {
-    load: (source) => {
+    load: (source, options) => {
       const operation = ownerEvidence.begin('storage.load', {}, 'programmatic');
       try {
-        const raw = (storage ?? window.localStorage).getItem(storageKey(source));
+        const local = storage ?? window.localStorage;
+        const key = storageKey(source);
+        const raw = local.getItem(key);
         if (!raw) return undefined;
         const envelope = parseWebWorkspace(raw);
         if (envelope.payload.sourceId !== source.id) return undefined;
-        return envelope.payload;
+        const payload = envelope.payload;
+        if (options?.channelPrioritiesOnly || payload.timePolicyFingerprint === source.timePolicyFingerprint) return payload;
+
+        // Preserve the exact old artifact before allowing a save on the new clock.
+        // Reopening an unmigrated artifact reuses its existing backup.
+        const backup = key + ':time-backup';
+        for (let index = 0;; index++) {
+          const backupKey = backup + ':' + index;
+          const previous = local.getItem(backupKey);
+          if (previous === raw) break;
+          if (previous === null) {
+            local.setItem(backupKey, raw);
+            break;
+          }
+        }
+        const reset = toApplicationWorkspaceState(payload.workspace);
+        return { ...payload, workspace: { ...reset, logger: { ...reset.logger, inspector: payload.workspace.logger.inspector } } };
       } catch (error) {
         operation?.finish('failure', ownerFailureReason(error));
         throw error;

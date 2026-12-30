@@ -105,9 +105,14 @@ export async function runAcceptedInputPublicationChecks({ msqSource, iniSource, 
   const beforeLogVe = veSelect();
   const bytes = Uint8Array.from(atob(mlgBase64), (char) => char.charCodeAt(0));
   const prefix = 'epicscope.web-workspace.v1:';
-  const savedKey = Object.keys(localStorage).find((key) => key.startsWith(prefix));
-  assert(savedKey, 'Expected a persisted baseline log workspace');
-  const saved = JSON.parse(localStorage.getItem(savedKey));
+  const loadedName = document.querySelector('.loaded-log strong').textContent;
+  const saved = Object.keys(localStorage).filter(key => key.startsWith(prefix)).map(key => ({
+    key, artifact: JSON.parse(localStorage.getItem(key)),
+  })).find(({key, artifact}) =>
+    artifact.payload.sourceDisplayName === loadedName
+    && key === prefix + encodeURIComponent(artifact.payload.sourceId)
+  )?.artifact;
+  assert(saved, 'Expected a persisted workspace for the currently loaded recording');
   const sourceId = `file:publication-replacement.mlg:${bytes.length}:123`;
   saved.payload.sourceId = sourceId;
   saved.payload.sourceDisplayName = 'publication-replacement.mlg';
@@ -124,11 +129,40 @@ export async function runAcceptedInputPublicationChecks({ msqSource, iniSource, 
   assert([...document.querySelector('.ve-analyzer-view [data-role="scope"]').options].some((option) => option.textContent.includes('Publication scope')), 'Analyzer missed the restored saved scope');
   record('accepted log publication includes restored navigation scopes');
 
+  const { recordedTimeMlg } = await import('../fixtures/recorded-time-mlg');
+  const clockBytes = recordedTimeMlg(64, index => index / 20);
+  const clockName = 'publication-recorded-clock.mlg';
+  const clockSourceId = `file:${clockName}:${clockBytes.length}:123`;
+  const clockKey = prefix + encodeURIComponent(clockSourceId);
+  const legacy = structuredClone(saved);
+  Object.assign(legacy.payload, { sourceId: clockSourceId, sourceDisplayName: clockName });
+  delete legacy.payload.timePolicyFingerprint;
+  const rawLegacy = JSON.stringify(legacy);
+  localStorage.setItem(clockKey, rawLegacy);
+  pick('input[accept^=".mlg"]', clockName, clockBytes);
+  await wait(() => document.querySelector('.loaded-log strong').textContent === clockName
+    && document.querySelector('.open-log').dataset.loadState === 'success', 'Recorded-clock replacement did not finish');
+  assert(localStorage.getItem(clockKey + ':time-backup:0') === rawLegacy, 'Migration failed to preserve the original artifact');
+  assert(![...document.querySelector('.ve-analyzer-view [data-role="scope"]').options]
+    .some(option => option.textContent.includes('Publication scope')), 'Incompatible saved scope leaked into the replacement source');
+  await wait(() => !!JSON.parse(localStorage.getItem(clockKey))?.payload.timePolicyFingerprint, 'Migrated workspace was not saved');
+  const migrated = JSON.parse(localStorage.getItem(clockKey));
+  assert(migrated.payload.workspace.logger.timeline.savedRanges.length === 0, 'Migrated workspace still contains old ranges');
+  assert(migrated.payload.workspace.logger.workspaces.length === legacy.payload.workspace.logger.workspaces.length, 'Migration discarded workspace layout slots');
+  migrated.payload.workspace.logger.timeline.savedRanges = [{ label: 'Recorded scope', startMs: 200, endMs: 800 }];
+  localStorage.setItem(clockKey, JSON.stringify(migrated));
+  pick('input[accept^=".mlg"]', clockName, clockBytes);
+  await wait(() => [...document.querySelector('.ve-analyzer-view [data-role="scope"]').options]
+    .some(option => option.textContent.includes('Recorded scope')), 'Compatible saved scope was not restored on reopen');
+  assert(localStorage.getItem(clockKey + ':time-backup:1') === null, 'Compatible reopen wrote a second migration backup');
+  record('recorded-clock replacement backs up obsolete scopes and same-clock reopen restores saved scopes');
+
   await mode('histogram');
   document.querySelector('#app').dispatchEvent(new Event('epicscope:request-recorded-source-unload'));
   await settle();
   assert(document.querySelector('.loaded-log strong').textContent === 'No log loaded', 'Recorded source not released');
   assert(!document.querySelector('.histogram-table-empty').hidden, 'Histogram retained a result after source unload');
+  assert(document.querySelector('.timeline-saved-ranges').hidden, 'Recorded source unload retained its saved-range selector');
   record('recorded-source unload clears the open Histogram result');
 
   const { createHistogramPage } = await import('../../apps/web/src/pages/histogram-page');

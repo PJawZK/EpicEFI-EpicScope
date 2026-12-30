@@ -1,3 +1,4 @@
+import { sliceTimeAxis } from '../../../../core/log-model/time-query-index';
 import type {
   NumericChannelBatchResult,
   NumericChannelDataSource,
@@ -255,7 +256,7 @@ function buildRange(
     startSampleIndex,
     timeMs: startSampleIndex === 0 && sampleCount === timeMs.length
       ? timeMs
-      : timeMs.slice(startSampleIndex, end),
+      : sliceTimeAxis(timeMs, startSampleIndex, end),
     values: startSampleIndex === 0 && sampleCount === values.length
       ? values
       : values.slice(startSampleIndex, end),

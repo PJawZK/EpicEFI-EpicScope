@@ -1,3 +1,6 @@
+import { createMlgTimeCapture } from '../../../../core/parsers/mlg/mlg-time-capture';
+import { resolveMlgTimeCandidate } from '../../../../core/parsers/mlg/mlg-time-authority';
+import { getTimeQueryIndex } from '../../../../core/log-model/time-query-index';
 import { MlgFormatError } from '../../../../core/parsers/mlg/mlg-errors';
 import type { LogTimeRange, ParserDiagnostic } from '../../../../core/log-model/log-types';
 import { parseMlgHeader } from '../../../../core/parsers/mlg/mlg-header';
@@ -109,8 +112,9 @@ let validationStartRequested = false;
 
 function timeRange(timeMs: Float64Array): LogTimeRange | undefined {
   if (timeMs.length === 0) return undefined;
-  const startMs = timeMs[0] ?? 0;
-  const endMs = timeMs[timeMs.length - 1] ?? startMs;
+  const index = getTimeQueryIndex(timeMs);
+  if (!Number.isFinite(index.min)) return undefined;
+  const startMs = index.min, endMs = index.max;
   return {
     startMs,
     endMs,
@@ -465,6 +469,7 @@ scope.onmessage = (event): void => {
         m2: 0,
       })) : [];
 
+      const timeCapture = createMlgTimeCapture(headerResult.fields);
       const scanStart = now();
       const scanResult = await scanMlgRecords(
         source,
@@ -472,8 +477,10 @@ scope.onmessage = (event): void => {
         {
           validateCrc: false,
           incompleteTail: 'retain-complete-records',
+          ...timeCapture.options,
           ...(capturedPriority.length > 0 ? {
             onFixedRecordChunk: (bytes, firstRecordIndex, recordCount, fixedBlockLength) => {
+              timeCapture.options.onFixedRecordChunk?.(bytes, firstRecordIndex, recordCount, fixedBlockLength);
               const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
               for (let localIndex = 0; localIndex < recordCount; localIndex += 1) {
                 const recordStart = localIndex * fixedBlockLength + BLOCK_HEADER_LENGTH;
@@ -589,7 +596,7 @@ scope.onmessage = (event): void => {
         headerResult.fields.length,
         sidecarPlan.fieldPayloadBytes,
       );
-      const sidecarBuilder = existingSidecar
+      let sidecarBuilder = existingSidecar
         ? undefined
         : await createMlgColumnSidecarBuilder(
             importRequest.sourceIdentity.id,
@@ -600,6 +607,26 @@ scope.onmessage = (event): void => {
 
       const hardwareConcurrency = Math.max(1, globalThis.navigator?.hardwareConcurrency ?? 1);
       const validationMode = hardwareConcurrency >= 4 ? 'parallel' : 'serial';
+      let sidecarDiagnostic: ParserDiagnostic | undefined;
+      const optionalSidecar = sidecarBuilder && {
+        ...sidecarBuilder,
+        async append(batch: Parameters<MlgColumnSidecarBuilder['append']>[0]) {
+          const builder = sidecarBuilder;
+          if (!builder) return;
+          try {
+            await builder.append(batch);
+          } catch (error) {
+            sidecarBuilder = undefined;
+            sidecarDiagnostic = {
+              code: 'mlg-sidecar-write-failed',
+              severity: 'warning',
+              message: `MLG column sidecar write failed; using the original recording: ${error instanceof Error ? error.message : String(error)}`,
+              recoverable: true,
+            };
+            await builder.abort();
+          }
+        },
+      };
       let validation: MlgCrcValidationResult;
       try {
         validation = validationMode === 'parallel'
@@ -607,13 +634,13 @@ scope.onmessage = (event): void => {
               importRequest.file,
               headerResult.header,
               scanResult.records,
-              sidecarBuilder,
+              optionalSidecar,
             )
           : await validateMlgRecordCrcSerial(
               source,
               headerResult.header,
               scanResult.records,
-              sidecarBuilder,
+              optionalSidecar,
             );
       } catch (error) {
         await sidecarBuilder?.abort();
@@ -631,13 +658,12 @@ scope.onmessage = (event): void => {
             },
           }
         : undefined;
-      let sidecarFinishDiagnostic: ParserDiagnostic | undefined;
       if (sidecarBuilder) {
         try {
           sidecar = await sidecarBuilder.finish();
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          sidecarFinishDiagnostic = {
+          sidecarDiagnostic = {
             code: 'mlg-sidecar-finish-failed',
             severity: 'warning',
             message: `MLG column sidecar finalization failed: ${message}`,
@@ -653,15 +679,21 @@ scope.onmessage = (event): void => {
         [
           ...scanResult.diagnostics,
           ...validation.diagnostics,
-          ...(sidecarFinishDiagnostic ? [sidecarFinishDiagnostic] : []),
+          ...(sidecarDiagnostic ? [sidecarDiagnostic] : []),
         ],
         headerResult.header.recordLength,
       );
 
+      const timeResolution = resolveMlgTimeCandidate({
+        sourceId: importRequest.sourceIdentity.id, validationRevision: 1, crcValidated: true,
+        index: { ...scanResult.records, crcValid: validation.crcValid }, fields: headerResult.fields,
+        recordedValues: timeCapture.finish(scanResult.records.offsets.length),
+      });
       scope.postMessage({
         type: 'validated',
         payload: {
           crcValid: validation.crcValid,
+          timeResolution,
           diagnostics: classified.diagnostics,
           performance: validation.performance,
           validationMode,

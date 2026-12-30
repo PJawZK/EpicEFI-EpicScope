@@ -1,4 +1,5 @@
-import type { SourceIntegrityMarker } from '../app/source-integrity-markers';
+import {createGraphHoverInspection} from './graph-hover-inspection';
+import type { DiagnosticMarkerPlacement, SourceIntegrityMarker } from '../app/source-integrity-markers';
 import type {
   ChannelDefinition,
   LogTimeRange,
@@ -13,12 +14,14 @@ import {
 } from '../../../../core/analysis/range-statistics';
 import { buildStableValueScale, type StableValueScale } from '../../../../core/timeline/value-scale';
 import {
+  nearestNumericSample,
   buildRawViewportSeries,
   buildViewportEnvelope,
   buildViewportEnvelopeFromBlocks,
-  type ViewportEnvelopeColumn,
+  buildViewportEnvelopeBreaks,
+  rawRepresentativePoints,
 } from '../../../../core/timeline/viewport-series';
-import { createSourceIntegrityCanvasOverlay } from './source-integrity-canvas-overlay';
+import { createSourceIntegrityCanvasOverlay, type SourceIntegrityOverlayTrace } from './source-integrity-canvas-overlay';
 
 const MAX_ACTIVE_TRACES = 8;
 const TRACE_COLORS = ['#42a5f5', '#26c6a3', '#f0b44d', '#c98cff', '#ef6c75', '#70d6ff', '#b8d95a', '#ff8c42'] as const;
@@ -145,6 +148,7 @@ export interface GraphPreloadedActivationResult {
 export type GraphViewportDisplayMode = 'overlay' | 'stacked';
 
 export interface GraphViewportController {
+  setDiagnosticMarkerPlacement(placement: DiagnosticMarkerPlacement): void;
   setSourceIntegrity(source: NumericChannelDataSource, markers: readonly SourceIntegrityMarker[]): void;
   dismissSourceIntegrityNotice(target: Node): void;
   disposeSourceIntegrity(): void;
@@ -165,8 +169,13 @@ export interface GraphViewportController {
   clearChannels(options?: { readonly render?: boolean }): void;
   getOverviewTraces(): readonly GraphOverviewTrace[];
   getChannelStatistics(channelId: string): GraphChannelStatistics | undefined;
+  setHoverTime(timeMs:number|undefined):void;
+  clearHoverInspection():void;
+  onHoverTime(listener:(timeMs:number|undefined)=>void):void;
   setCursorTime(timeMs: number): void;
-  setViewport(viewport: TimelineViewport | undefined): void;
+  setViewport(viewport: TimelineViewport | undefined, cursorTimeMs?:number): void;
+  onSeekTime(listener:(timeMs:number)=>void):void;
+  cancelNavigationGesture():void;
   setAnalysisRange(aTimeMs: number | undefined, bTimeMs: number | undefined): void;
   onZoom(listener: (factor: number, anchorMs: number) => void): void;
   onPan(listener: (deltaMs: number) => void): void;
@@ -180,11 +189,6 @@ export interface GraphViewportController {
   setAssignedChannels(channels: readonly ChannelDefinition[]): void;
   setDisplayMode(mode: GraphViewportDisplayMode): void;
   clear(): void;
-}
-
-interface RawRepresentativePoint {
-  readonly timeMs: number;
-  readonly value: number;
 }
 
 interface ActiveTrace {
@@ -202,50 +206,8 @@ interface PendingTrace {
   readonly resolve: (active: boolean) => void;
 }
 
-function rawRepresentativePoints(column: ViewportEnvelopeColumn): readonly RawRepresentativePoint[] {
-  const candidates: RawRepresentativePoint[] = [
-    { timeMs: column.firstTimeMs, value: column.first },
-    { timeMs: column.minTimeMs, value: column.min },
-    { timeMs: column.maxTimeMs, value: column.max },
-    { timeMs: column.lastTimeMs, value: column.last },
-  ];
-  candidates.sort((left, right) => left.timeMs - right.timeMs);
-
-  const result: RawRepresentativePoint[] = [];
-  for (const candidate of candidates) {
-    const previous = result[result.length - 1];
-    if (previous && previous.timeMs === candidate.timeMs && previous.value === candidate.value) continue;
-    result.push(candidate);
-  }
-  return result;
-}
-
 function nearestValue(range: NumericChannelRange, cursorTimeMs: number): number | undefined {
-  if (range.timeMs.length === 0) return undefined;
-  const firstTime = range.timeMs[0];
-  const lastTime = range.timeMs[range.timeMs.length - 1];
-  if (firstTime === undefined || lastTime === undefined || cursorTimeMs < firstTime || cursorTimeMs > lastTime) {
-    return undefined;
-  }
-  let low = 0;
-  let high = range.timeMs.length - 1;
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    const value = range.timeMs[mid] ?? 0;
-    if (value < cursorTimeMs) low = mid + 1;
-    else high = mid;
-  }
-
-  let index = low;
-  if (index > 0) {
-    const current = range.timeMs[index] ?? Number.POSITIVE_INFINITY;
-    const previous = range.timeMs[index - 1] ?? Number.NEGATIVE_INFINITY;
-    if (Math.abs(previous - cursorTimeMs) <= Math.abs(current - cursorTimeMs)) index -= 1;
-  }
-
-  if (range.validity[index] !== 1) return undefined;
-  const value = range.values[index];
-  return value !== undefined && Number.isFinite(value) ? value : undefined;
+  return nearestNumericSample(range, cursorTimeMs)?.value;
 }
 
 function stableScaleFromStatistics(
@@ -277,8 +239,11 @@ export function createGraphViewport(): GraphViewportController {
     readonly visibleEndMs: number;
     readonly pixelWidth: number;
     readonly envelope: ReturnType<typeof buildViewportEnvelope>;
+    readonly breaks: readonly boolean[];
   }>();
   let cursorTimeMs = 0;
+  let seekListener:((timeMs:number)=>void)|undefined;
+  let cancelNavigationGesture:(()=>void)|undefined;
   let aTimeMs: number | undefined;
   let bTimeMs: number | undefined;
   let zoomListener: ((factor: number, anchorMs: number) => void) | undefined;
@@ -324,6 +289,10 @@ export function createGraphViewport(): GraphViewportController {
     <div class="graph-toast graph-toast--warning" role="status" aria-live="polite" hidden>
       <span class="graph-toast-icon" aria-hidden="true">!</span>
       <span class="graph-toast-message"></span>
+      <details class="graph-toast-details" hidden>
+        <summary>Technical details</summary>
+        <div class="graph-toast-evidence"></div>
+      </details>
     </div>
   `;
 
@@ -344,19 +313,27 @@ export function createGraphViewport(): GraphViewportController {
   let toastTimer: number | undefined;
   const showToast = (message: string): void => {
     if (toastTimer !== undefined) window.clearTimeout(toastTimer);
+    toast.classList.remove('graph-toast--diagnostic');
+    const details = toast.querySelector<HTMLDetailsElement>('.graph-toast-details');
+    if (details) details.hidden = true;
     toastMessage.textContent = message;
     toast.hidden = false;
     toast.classList.remove('graph-toast--leaving');
     toastTimer = window.setTimeout(() => {
+      if (toast.classList.contains('graph-toast--diagnostic')) return;
       toast.classList.add('graph-toast--leaving');
       window.setTimeout(() => {
+        if (toast.classList.contains('graph-toast--diagnostic')) return;
         toast.hidden = true;
         toast.classList.remove('graph-toast--leaving');
       }, 180);
     }, 3200);
   };
 
+  const hoverInspection=createGraphHoverInspection(root,canvas,()=>({viewport,traces:[...activeTraces.values()]}));
+
   const sourceIntegrityOverlay = createSourceIntegrityCanvasOverlay(canvas, showToast);
+  let diagnosticMarkerPlacement: DiagnosticMarkerPlacement = 'auto';
   let sourceIntegrityDisposed = false;
 
   const emitCursorValues = (): void => {
@@ -456,13 +433,15 @@ export function createGraphViewport(): GraphViewportController {
     const rect = canvas.getBoundingClientRect();
     // Preserve semantic range state while hidden; the existing ResizeObserver
     // draws it when shown instead of scanning cached traces into a 1px canvas.
-    if (rect.width <= 0 || rect.height <= 0) return;
+    if (rect.width <= 0 || rect.height <= 0) {cancelNavigationGesture?.();hoverInspection.clear();return;}
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const width = Math.max(1, Math.round(rect.width));
     const height = Math.max(1, Math.round(rect.height));
     const targetWidth = Math.max(1, Math.round(width * dpr));
     const targetHeight = Math.max(1, Math.round(height * dpr));
     if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+      cancelNavigationGesture?.();
+      hoverInspection.clear();
       canvas.width = targetWidth;
       canvas.height = targetHeight;
     }
@@ -474,7 +453,6 @@ export function createGraphViewport(): GraphViewportController {
 
     const inset = 6;
     const plotWidth = Math.max(1, width - inset * 2);
-    const plotHeight = Math.max(1, height - inset * 2);
     context.lineWidth = 1;
 
     const stackedChannels = displayMode === 'stacked'
@@ -483,11 +461,20 @@ export function createGraphViewport(): GraphViewportController {
           : [...activeTraces.values()].map((trace) => trace.channel))
       : [];
     const stacked = displayMode === 'stacked' && stackedChannels.length > 0;
+    const placement = sourceIntegrityOverlay.place(
+      width, height, viewport?.visibleStartMs ?? 0, viewport?.visibleEndMs ?? 0,
+      activeTraces, stacked ? stackedChannels.length : 1, diagnosticMarkerPlacement,
+    );
+    const plotTop = inset + placement.stripHeight;
+    const plotHeight = Math.max(1, height - inset - plotTop);
+    root.style.setProperty('--graph-diagnostic-strip', `${placement.stripHeight}px`);
+    root.dataset.diagnosticPlacement = placement.stripHeight > 0 ? 'strip'
+      : placement.markers.length > 0 ? 'inline' : 'none';
 
     context.strokeStyle = 'rgba(89, 129, 151, 0.14)';
     if (!stacked) {
       for (let i = 1; i < 5; i += 1) {
-        const y = inset + (plotHeight * i) / 5;
+        const y = plotTop + (plotHeight * i) / 5;
         context.beginPath();
         context.moveTo(inset, y + 0.5);
         context.lineTo(width - inset, y + 0.5);
@@ -497,25 +484,18 @@ export function createGraphViewport(): GraphViewportController {
     for (let i = 1; i < 5; i += 1) {
       const x = inset + (plotWidth * i) / 5;
       context.beginPath();
-      context.moveTo(x + 0.5, inset);
+      context.moveTo(x + 0.5, plotTop);
       context.lineTo(x + 0.5, height - inset);
       context.stroke();
     }
 
     const traceEntries = [...activeTraces.entries()];
-    const integrityTraces: Array<{
-      readonly range: NumericChannelRange;
-      readonly color: string;
-      readonly valueMin: number;
-      readonly valueMax: number;
-      readonly top: number;
-      readonly height: number;
-    }> = [];
+    const integrityTraces: SourceIntegrityOverlayTrace[] = [];
     if (stacked) {
       const rowHeight = plotHeight / Math.max(1, stackedChannels.length);
       context.strokeStyle = 'rgba(89, 129, 151, 0.20)';
       for (let index = 1; index < stackedChannels.length; index += 1) {
-        const y = inset + rowHeight * index;
+        const y = plotTop + rowHeight * index;
         context.beginPath();
         context.moveTo(inset, y + 0.5);
         context.lineTo(width - inset, y + 0.5);
@@ -529,7 +509,7 @@ export function createGraphViewport(): GraphViewportController {
         const channel = stackedChannels[rowIndex];
         if (!channel) continue;
         const trace = activeTraces.get(channel.id);
-        const rowTop = inset + rowHeight * rowIndex;
+        const rowTop = plotTop + rowHeight * rowIndex;
         const labelHeight = Math.min(15, Math.max(10, rowHeight * 0.24));
         const unit = channel.unit ? ` ${channel.unit}` : '';
         const name = channel.displayName || channel.sourceName;
@@ -605,12 +585,16 @@ export function createGraphViewport(): GraphViewportController {
             }
             return built;
           })();
+      const envelopeBreaks = cachedEnvelope?.envelope === envelope
+        ? cachedEnvelope.breaks
+        : buildViewportEnvelopeBreaks(trace.range, envelope);
       if (cachedEnvelope?.envelope !== envelope) {
         envelopeCache.set(channelId, {
           visibleStartMs,
           visibleEndMs,
           pixelWidth,
           envelope,
+          breaks: envelopeBreaks,
         });
       }
       const axisSpan = Math.max(1e-9, trace.scale.max - trace.scale.min);
@@ -618,7 +602,7 @@ export function createGraphViewport(): GraphViewportController {
       const stackedIndex = stacked
         ? Math.max(0, stackedChannels.findIndex((channel) => channel.id === channelId))
         : traceIndex;
-      const rowTop = stacked ? inset + rowHeight * stackedIndex : inset;
+      const rowTop = stacked ? plotTop + rowHeight * stackedIndex : plotTop;
       const labelHeight = stacked ? Math.min(15, Math.max(10, rowHeight * 0.24)) : 0;
       const traceTop = rowTop + labelHeight + (stacked ? 2 : 0);
       const traceHeight = Math.max(4, rowHeight - labelHeight - (stacked ? 5 : 0));
@@ -639,10 +623,16 @@ export function createGraphViewport(): GraphViewportController {
       context.lineWidth = 1.1;
       context.lineJoin = 'miter';
       context.lineCap = 'butt';
+      // Actual neighboring samples can bracket a viewport with no sample inside.
+      // Clip their drawn segment; do not alter scoped statistics or cursor values.
+      context.save();
+      context.beginPath();
+      context.rect(inset, traceTop, plotWidth, traceHeight);
+      context.clip();
 
       const useRawSeries = envelope.validSampleCount <= pixelWidth * 2;
       if (useRawSeries) {
-        const points = buildRawViewportSeries(trace.range, visibleStartMs, visibleEndMs);
+        const points = buildRawViewportSeries(trace.range, visibleStartMs, visibleEndMs, true);
         context.beginPath();
         let hasTrace = false;
         for (const point of points) {
@@ -666,7 +656,6 @@ export function createGraphViewport(): GraphViewportController {
         }
       } else {
         context.beginPath();
-        let previousBucketX: number | undefined;
         let hasTrace = false;
         const isolatedPoints: { readonly x: number; readonly y: number }[] = [];
 
@@ -681,7 +670,7 @@ export function createGraphViewport(): GraphViewportController {
           const gapFromPrevious = previousColumn ? column.x - previousColumn.x : Number.POSITIVE_INFINITY;
           const gapToNext = nextColumn ? nextColumn.x - column.x : Number.POSITIVE_INFINITY;
           const isolatedBucket = gapFromPrevious > 2 && gapToNext > 2;
-          const breakBeforeBucket = previousBucketX === undefined || column.x - previousBucketX > 2;
+          const breakBeforeBucket = envelopeBreaks[columnIndex]!;
 
           for (let index = 0; index < points.length; index += 1) {
             const point = points[index];
@@ -703,7 +692,6 @@ export function createGraphViewport(): GraphViewportController {
               y: yForValue(column.first),
             });
           }
-          previousBucketX = column.x;
         }
         if (hasTrace) context.stroke();
 
@@ -714,6 +702,7 @@ export function createGraphViewport(): GraphViewportController {
           }
         }
       }
+      context.restore();
     }
 
     const overlayPhaseStarted = measureEnvelopeBuild
@@ -737,7 +726,7 @@ export function createGraphViewport(): GraphViewportController {
           const x1 = xForTime(rangeStart);
           const x2 = xForTime(rangeEnd);
           context.fillStyle = 'rgba(84, 148, 205, 0.10)';
-          context.fillRect(x1, inset, Math.max(1, x2 - x1), plotHeight);
+          context.fillRect(x1, plotTop, Math.max(1, x2 - x1), plotHeight);
         }
       }
 
@@ -747,12 +736,12 @@ export function createGraphViewport(): GraphViewportController {
         context.strokeStyle = stroke;
         context.lineWidth = 1;
         context.beginPath();
-        context.moveTo(x + 0.5, inset);
+        context.moveTo(x + 0.5, plotTop);
         context.lineTo(x + 0.5, height - inset);
         context.stroke();
         context.fillStyle = stroke;
         context.font = '9px sans-serif';
-        context.fillText(label, x + 3, inset + 10);
+        context.fillText(label, x + 3, plotTop + 10);
       };
 
       if (visibleA && aTimeMs !== undefined) drawBoundary(aTimeMs, 'A', 'rgba(83, 181, 255, 0.95)');
@@ -764,7 +753,7 @@ export function createGraphViewport(): GraphViewportController {
       context.strokeStyle = 'rgba(216, 237, 248, 0.92)';
       context.lineWidth = 1;
       context.beginPath();
-      context.moveTo(cursorX + 0.5, inset);
+      context.moveTo(cursorX + 0.5, plotTop);
       context.lineTo(cursorX + 0.5, height - inset);
       context.stroke();
     }
@@ -776,6 +765,7 @@ export function createGraphViewport(): GraphViewportController {
       visibleStartMs,
       visibleEndMs,
       traces: integrityTraces,
+      placement,
       xForTime,
     });
 
@@ -802,6 +792,7 @@ export function createGraphViewport(): GraphViewportController {
   };
 
   canvas.addEventListener('wheel', (event) => {
+    cancelNavigationGesture?.();
     if (!viewport || !zoomListener) return;
     event.preventDefault();
     const rect = canvas.getBoundingClientRect();
@@ -814,32 +805,29 @@ export function createGraphViewport(): GraphViewportController {
   }, { passive: false });
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (!viewport || !panListener || event.button !== 0) return;
-    event.preventDefault();
-    canvas.setPointerCapture(event.pointerId);
-    root.classList.add('graph-viewport--panning');
-    let lastX = event.clientX;
-
-    const move = (moveEvent: PointerEvent): void => {
-      if (!viewport) return;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const deltaX = moveEvent.clientX - lastX;
-      lastX = moveEvent.clientX;
-      const span = viewport.visibleEndMs - viewport.visibleStartMs;
-      markViewportInteraction();
-      panListener?.(-(deltaX / rect.width) * span);
+    if(!viewport||(!panListener&&!seekListener)||event.button!==0)return;
+    cancelNavigationGesture?.();event.preventDefault();canvas.setPointerCapture(event.pointerId);
+    const startX=event.clientX,startY=event.clientY;let lastX=startX,dragged=false;
+    const finish=()=>{
+      if(cancelNavigationGesture!==finish)return;
+      cancelNavigationGesture=undefined;root.classList.remove('graph-viewport--panning');
+      canvas.removeEventListener('pointermove',move);canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',cancel);canvas.removeEventListener('lostpointercapture',cancel);
+      if(canvas.hasPointerCapture(event.pointerId))canvas.releasePointerCapture(event.pointerId);
     };
-    const end = (endEvent: PointerEvent): void => {
-      if (canvas.hasPointerCapture(endEvent.pointerId)) canvas.releasePointerCapture(endEvent.pointerId);
-      root.classList.remove('graph-viewport--panning');
-      canvas.removeEventListener('pointermove', move);
-      canvas.removeEventListener('pointerup', end);
-      canvas.removeEventListener('pointercancel', end);
+    const move=(next:PointerEvent)=>{
+      if(next.pointerId!==event.pointerId||!viewport)return;
+      if(!dragged&&Math.hypot(next.clientX-startX,next.clientY-startY)<4)return;
+      dragged=true;root.classList.add('graph-viewport--panning');const rect=canvas.getBoundingClientRect();if(rect.width<=0)return;
+      const deltaX=next.clientX-lastX;lastX=next.clientX;markViewportInteraction();panListener?.(-deltaX/rect.width*(viewport.visibleEndMs-viewport.visibleStartMs));
     };
-    canvas.addEventListener('pointermove', move);
-    canvas.addEventListener('pointerup', end);
-    canvas.addEventListener('pointercancel', end);
+    const up=(next:PointerEvent)=>{
+      if(next.pointerId!==event.pointerId)return;
+      const click=!dragged&&Math.hypot(next.clientX-startX,next.clientY-startY)<4;finish();
+      if(click&&viewport){const rect=canvas.getBoundingClientRect();if(rect.width>12){const ratio=Math.max(0,Math.min(1,(next.clientX-rect.left-6)/(rect.width-12)));seekListener?.(viewport.visibleStartMs+ratio*(viewport.visibleEndMs-viewport.visibleStartMs));}}
+    };
+    const cancel=(next:PointerEvent)=>{if(next.pointerId===event.pointerId)finish();};
+    cancelNavigationGesture=finish;
+    canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',cancel);canvas.addEventListener('lostpointercapture',cancel);
   });
 
   const emitPendingChannels = (): void => {
@@ -943,6 +931,7 @@ export function createGraphViewport(): GraphViewportController {
         const applyStart = now();
         const color = TRACE_COLORS.find((candidate) => !usedColors.has(candidate)) ?? TRACE_COLORS[0];
         usedColors.add(color);
+        hoverInspection.clear();
         activeTraces.set(channelId, {
           channel: pending.channel,
           range,
@@ -1094,6 +1083,7 @@ export function createGraphViewport(): GraphViewportController {
         const fullStatistics = range.fullStatistics ?? summarizeNumericRange(range);
         statisticsMs += now() - statisticsStart;
         const applyStart = now();
+        hoverInspection.clear();
         activeTraces.set(channelId, {
           ...latest,
           range,
@@ -1290,6 +1280,7 @@ export function createGraphViewport(): GraphViewportController {
           const fullStatistics = summarizeNumericRange(merged);
           const scale = stableScaleFromStatistics(fullStatistics);
           const scaleMs = now() - scaleStart;
+          hoverInspection.clear();
           activeTraces.set(channelId, {
             ...latest,
             range: merged,
@@ -1379,6 +1370,7 @@ export function createGraphViewport(): GraphViewportController {
       const scaleMs = now() - scaleStart;
       const usedColors = new Set([...activeTraces.values()].map((trace) => trace.color));
       const color = TRACE_COLORS.find((candidate) => !usedColors.has(candidate)) ?? TRACE_COLORS[0];
+      hoverInspection.clear();
       activeTraces.set(channelId, {
         channel: pending.channel,
         range,
@@ -1430,6 +1422,8 @@ export function createGraphViewport(): GraphViewportController {
     nextTimeRange: LogTimeRange | undefined,
   ): void => {
     sourceIntegrityOverlay.setMarkers([]);
+    hoverInspection.clear();
+    cancelNavigationGesture?.();
     channelsById.clear();
     for (const channel of nextChannels) {
       if (!channelsById.has(channel.id)) channelsById.set(channel.id, channel);
@@ -1445,6 +1439,7 @@ export function createGraphViewport(): GraphViewportController {
           visibleEndMs: nextTimeRange.endMs,
         }
       : undefined;
+    hoverInspection.clear();
     cancelPending();
     viewportRefreshGeneration += 1;
     if (viewportRefreshTimer !== undefined) {
@@ -1478,6 +1473,7 @@ export function createGraphViewport(): GraphViewportController {
   };
 
   const refreshGrowingSource = async (nextTimeRange: LogTimeRange | undefined): Promise<void> => {
+    hoverInspection.clear();
     timeRange = nextTimeRange;
     const dataSource = channelData;
     if (!dataSource || activeTraces.size === 0) {
@@ -1500,6 +1496,7 @@ export function createGraphViewport(): GraphViewportController {
       if (!appended || !latest || latest !== trace) return;
       const merged = mergeContiguousRanges(trace.range, appended);
       const fullStatistics = summarizeNumericRange(merged);
+      hoverInspection.clear();
       activeTraces.set(channelId, {
         ...trace,
         range: merged,
@@ -1517,6 +1514,7 @@ export function createGraphViewport(): GraphViewportController {
   const activatePreloadedChannels = (
     ranges: ReadonlyMap<string, NumericChannelRange>,
   ): GraphPreloadedActivationResult => {
+    if(ranges.size)hoverInspection.clear();
     const now = (): number => globalThis.performance?.now() ?? Date.now();
     const totalStarted = now();
     if (ranges.size === 0) {
@@ -1556,6 +1554,7 @@ export function createGraphViewport(): GraphViewportController {
       const registrationStarted = now();
       const color = TRACE_COLORS.find((candidate) => !usedColors.has(candidate)) ?? TRACE_COLORS[0];
       usedColors.add(color);
+      hoverInspection.clear();
       activeTraces.set(channelId, {
         channel,
         range,
@@ -1606,6 +1605,7 @@ export function createGraphViewport(): GraphViewportController {
   };
 
   const toggleChannel = async (channelId: string): Promise<boolean> => {
+    hoverInspection.clear();
     const queued = pendingTraces.get(channelId);
     if (queued) {
       pendingTraces.delete(channelId);
@@ -1616,6 +1616,7 @@ export function createGraphViewport(): GraphViewportController {
     if (loadingTraceIds.has(channelId)) return false;
     const existing = activeTraces.get(channelId);
     if (existing) {
+      hoverInspection.clear();
       activeTraces.delete(channelId);
       envelopeCache.delete(channelId);
       overlay.hidden = activeTraces.size > 0 || assignedChannels.length > 0;
@@ -1673,6 +1674,7 @@ export function createGraphViewport(): GraphViewportController {
   };
 
   const deactivateChannel = (channelId: string): void => {
+    hoverInspection.clear();
     suppressedTraceIds.add(channelId);
     const queued = pendingTraces.get(channelId);
     if (queued) {
@@ -1680,6 +1682,7 @@ export function createGraphViewport(): GraphViewportController {
       queued.resolve(false);
       emitPendingChannels();
     }
+    hoverInspection.clear();
     activeTraces.delete(channelId);
     envelopeCache.delete(channelId);
     const materializationTimer = materializationTimers.get(channelId);
@@ -1695,6 +1698,8 @@ export function createGraphViewport(): GraphViewportController {
   };
 
   const clearChannels = (options: { readonly render?: boolean } = {}): void => {
+    cancelNavigationGesture?.();
+    hoverInspection.clear();
     cancelPending();
     viewportRefreshGeneration += 1;
     if (viewportRefreshTimer !== undefined) {
@@ -1722,8 +1727,10 @@ export function createGraphViewport(): GraphViewportController {
     draw();
   };
 
-  const setViewport = (nextViewport: TimelineViewport | undefined): void => {
+  const setViewport = (nextViewport: TimelineViewport | undefined, nextCursorTime?:number): void => {
+    hoverInspection.clear();
     viewport = nextViewport;
+    if(nextCursorTime!==undefined&&timeRange){cursorTimeMs=Math.max(timeRange.startMs,Math.min(timeRange.endMs,nextCursorTime));emitCursorValues();renderReadout();}
     const logicalThreads = Math.max(1, globalThis.navigator?.hardwareConcurrency ?? 1);
     if (logicalThreads <= 3) {
       for (const [channelId, trace] of activeTraces) {
@@ -1735,6 +1742,7 @@ export function createGraphViewport(): GraphViewportController {
   };
 
   const refreshValidity = (): void => {
+    hoverInspection.clear();
     precomputedEnvelopeBlocksEnabled = false;
     envelopeCache.clear();
     const dataSource = channelData;
@@ -1747,6 +1755,7 @@ export function createGraphViewport(): GraphViewportController {
         continue;
       }
       const fullStatistics = summarizeNumericRange(trace.range);
+      hoverInspection.clear();
       activeTraces.set(channelId, {
         ...trace,
         fullStatistics,
@@ -1762,6 +1771,8 @@ export function createGraphViewport(): GraphViewportController {
   const clear = (): void => {
     sourceIntegrityOverlay.setMarkers([]);
     cancelPending();
+    hoverInspection.clear();
+    cancelNavigationGesture?.();
     channelsById.clear();
     channelData = undefined;
     timeRange = undefined;
@@ -1783,6 +1794,11 @@ export function createGraphViewport(): GraphViewportController {
   clear();
   return {
     element: root,
+    setDiagnosticMarkerPlacement(placement) {
+      if (placement === diagnosticMarkerPlacement) return;
+      diagnosticMarkerPlacement = placement;
+      draw();
+    },
     setSourceIntegrity(source, markers) {
       if (sourceIntegrityDisposed || source !== channelData) return;
       sourceIntegrityOverlay.setMarkers(markers);
@@ -1793,6 +1809,11 @@ export function createGraphViewport(): GraphViewportController {
       sourceIntegrityDisposed = true;
       sourceIntegrityOverlay.dispose();
     },
+    onSeekTime:listener=>{seekListener=listener;},
+    cancelNavigationGesture:()=>cancelNavigationGesture?.(),
+    setHoverTime:hoverInspection.setTime,
+    clearHoverInspection:hoverInspection.clear,
+    onHoverTime:hoverInspection.onHover,
     setLog,
     toggleChannel,
     deactivateChannel,
@@ -1873,6 +1894,7 @@ export function createGraphViewport(): GraphViewportController {
       draw();
     },
     setDisplayMode: (mode) => {
+      if(mode!==displayMode)hoverInspection.clear();
       if (displayMode === mode) return;
       displayMode = mode;
       root.classList.toggle('graph-viewport--stacked', mode === 'stacked');

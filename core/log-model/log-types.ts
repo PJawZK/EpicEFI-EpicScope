@@ -24,11 +24,49 @@ export type SourceIntegrityKind =
   | 'recovered-retry'
   | 'corrupt-record'
   | 'timestamp-gap'
-  | 'delivery-loss';
+  | 'cadence-observation'
+  | 'delivery-loss'
+  | 'channel-unavailable';
+
+export interface SourceContinuityEvidence {
+  readonly classification: 'clock-regression' | 'cadence-outlier' | 'channel-unavailable' | 'crc-exclusion';
+  readonly fromRecordIndex: number;
+  readonly toRecordIndex: number;
+  readonly fromTimeMs: number;
+  readonly toTimeMs: number;
+  readonly durationMs: number;
+  readonly deltaMs: number;
+  readonly fromOffset?: number;
+  readonly toOffset?: number;
+  readonly cadenceBeforeMs?: number;
+  readonly cadenceSampleCount: number;
+  readonly relatedCrcRecords: readonly number[];
+  readonly interiorRecords?: number;
+  readonly channelId?: string;
+  readonly channelName?: string;
+  readonly sampleCount?: number;
+  /** Display-only line-interruption bounds; not a measured unavailable duration. */
+  readonly traceStartMs?: number;
+  readonly traceEndMs?: number;
+  readonly timeAnchor?: 'trusted-neighbors';
+}
 
 export interface SourceIntegrityDiagnosticMetadata {
   readonly kind: SourceIntegrityKind;
   readonly breaksContinuity: boolean;
+  readonly evidence?: SourceContinuityEvidence;
+}
+
+export interface TimeAuthorityProvenance {
+  readonly source: 'recorded-time' | 'header-clock';
+  readonly policyVersion: number;
+  readonly reason: string;
+  readonly trustedStartMs: number;
+  readonly trustedEndMs: number;
+  readonly fieldIndex?: number;
+  readonly unit?: string;
+  readonly originIndex?: number;
+  readonly originSeconds?: number;
 }
 
 export interface ParserDiagnostic {
@@ -48,6 +86,7 @@ export interface ParserDiagnostic {
   readonly timeMs?: number;
   /** Optional source-integrity semantics used by presentation without re-parsing diagnostic text. */
   readonly sourceIntegrity?: SourceIntegrityDiagnosticMetadata;
+  readonly timeAuthority?: TimeAuthorityProvenance;
 }
 
 export interface LogSourceIdentity {
@@ -55,6 +94,7 @@ export interface LogSourceIdentity {
   readonly displayName: string;
   readonly format: string;
   readonly sizeBytes: number;
+  readonly timePolicyFingerprint?: string;
 }
 
 export type ChannelValueType = 'integer' | 'number' | 'bitfield';
@@ -94,6 +134,7 @@ export interface NumericChannelEnvelopeBlocks {
 
 export interface NumericChannelRange {
   readonly startSampleIndex: number;
+  /** Immutable after publication; replace the array for a new timestamp generation. */
   readonly timeMs: Float64Array;
   readonly values: Float64Array;
   /** Compatibility projection: 1 = usable valid sample, 0 = non-valid sample. */
@@ -133,6 +174,9 @@ export interface NumericChannelDataSource {
   readonly preferredBatchWindowMs?: number;
   readonly requiresExplicitBatchSelection?: boolean;
   readonly managesPersistentColumns?: boolean;
+  /** Contiguous original-index fetch cover, optionally including neighboring
+   * context. Nonmonotonic covers can contain records outside the requested time
+   * window: consumers must apply exact time membership without renumbering. */
   sampleRangeForTime?(
     startMs: number,
     endMs: number,
@@ -157,6 +201,9 @@ export interface NumericChannelDataSource {
 export interface LogMarker {
   readonly timeMs: number;
   readonly label: string;
+  readonly sourceOffset?: number;
+  readonly headerTimeMs?: number;
+  readonly timeAnchor?: 'trusted-neighbors';
 }
 
 export interface LogTimeRange {

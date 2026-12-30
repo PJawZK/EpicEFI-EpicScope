@@ -1,0 +1,191 @@
+[
+  {
+    "name": "CHDL",
+    "records": 69566,
+    "importIoPerClock": {
+      "reads": 60,
+      "bytesRead": 477795525
+    },
+    "fullLogRpm": {
+      "inputSampleCount": 69566,
+      "validSampleCount": 69556,
+      "invalidSampleCount": 10,
+      "unavailableSampleCount": 0,
+      "sum": 89771473,
+      "min": 0,
+      "max": 4269,
+      "mean": 1290.6359336362054,
+      "meanAbsolute": 1290.6359336362068,
+      "rootMeanSquare": 1398.8706344972622,
+      "variance": 291102.1240133293,
+      "standardDeviation": 539.5388067723482
+    },
+    "timePlacedInvalidRpm": {
+      "header": 10,
+      "recorded": 0
+    },
+    "windows": [
+      {
+        "startMs": 0,
+        "endMs": 10000,
+        "headerCount": 62,
+        "recordedCount": 26,
+        "commonCount": 26
+      },
+      {
+        "startMs": 14000,
+        "endMs": 15000,
+        "headerCount": 77,
+        "recordedCount": 3,
+        "commonCount": 0
+      },
+      {
+        "startMs": 500000,
+        "endMs": 510000,
+        "headerCount": 924,
+        "recordedCount": 942,
+        "commonCount": 0
+      }
+    ],
+    "header": {
+      "idleCandidateCount": 8,
+      "generic100msRpmLookup": {
+        "available": 69520,
+        "unavailable": 36
+      }
+    },
+    "recorded": {
+      "idleCandidateCount": 12,
+      "generic100msRpmLookup": {
+        "available": 69554,
+        "unavailable": 2
+      }
+    }
+  },
+  {
+    "name": "Oct25",
+    "records": 159022,
+    "importIoPerClock": {
+      "reads": 135,
+      "bytesRead": 1102682852
+    },
+    "fullLogRpm": {
+      "inputSampleCount": 159022,
+      "validSampleCount": 158293,
+      "invalidSampleCount": 729,
+      "unavailableSampleCount": 0,
+      "sum": 177790659,
+      "min": 562,
+      "max": 3528,
+      "mean": 1123.1744865534008,
+      "meanAbsolute": 1123.1744865534167,
+      "rootMeanSquare": 1174.902879781991,
+      "variance": 118876.60066636206,
+      "standardDeviation": 344.7848614228329
+    },
+    "timePlacedInvalidRpm": {
+      "header": 729,
+      "recorded": 0
+    },
+    "windows": [
+      {
+        "startMs": 0,
+        "endMs": 10000,
+        "headerCount": 743,
+        "recordedCount": 745,
+        "commonCount": 743
+      },
+      {
+        "startMs": 14000,
+        "endMs": 15000,
+        "headerCount": 67,
+        "recordedCount": 67,
+        "commonCount": 66
+      },
+      {
+        "startMs": 500000,
+        "endMs": 510000,
+        "headerCount": 787,
+        "recordedCount": 788,
+        "commonCount": 786
+      }
+    ],
+    "header": {
+      "idleCandidateCount": 32,
+      "generic100msRpmLookup": {
+        "available": 156903,
+        "unavailable": 1390
+      }
+    },
+    "recorded": {
+      "idleCandidateCount": 58,
+      "generic100msRpmLookup": {
+        "available": 158218,
+        "unavailable": 75
+      }
+    }
+  },
+  {
+    "name": "Nov01",
+    "records": 93759,
+    "importIoPerClock": {
+      "reads": 82,
+      "bytesRead": 654759095
+    },
+    "fullLogRpm": {
+      "inputSampleCount": 93759,
+      "validSampleCount": 93516,
+      "invalidSampleCount": 243,
+      "unavailableSampleCount": 0,
+      "sum": 202487335,
+      "min": 0,
+      "max": 4883,
+      "mean": 2165.2694191368237,
+      "meanAbsolute": 2165.2694191368323,
+      "rootMeanSquare": 2215.877571861777,
+      "variance": 221724.12700619322,
+      "standardDeviation": 470.8759146592584
+    },
+    "timePlacedInvalidRpm": {
+      "header": 243,
+      "recorded": 0
+    },
+    "windows": [
+      {
+        "startMs": 0,
+        "endMs": 10000,
+        "headerCount": 708,
+        "recordedCount": 709,
+        "commonCount": 708
+      },
+      {
+        "startMs": 14000,
+        "endMs": 15000,
+        "headerCount": 64,
+        "recordedCount": 63,
+        "commonCount": 62
+      },
+      {
+        "startMs": 500000,
+        "endMs": 510000,
+        "headerCount": 645,
+        "recordedCount": 645,
+        "commonCount": 643
+      }
+    ],
+    "header": {
+      "idleCandidateCount": 3,
+      "generic100msRpmLookup": {
+        "available": 93063,
+        "unavailable": 453
+      }
+    },
+    "recorded": {
+      "idleCandidateCount": 2,
+      "generic100msRpmLookup": {
+        "available": 93498,
+        "unavailable": 18
+      }
+    }
+  }
+]

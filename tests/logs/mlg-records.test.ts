@@ -92,9 +92,10 @@ describe('scanMlgRecords', () => {
 
   it('extracts fixed-length marker messages', async () => {
     const header = createScalarHeaderFixture({ version: 1, type: 0 });
+    const firstRecord = loggerBlock(1, 100, [1]);
     const bytes = concat(
       header,
-      loggerBlock(1, 100, [1]),
+      firstRecord,
       markerBlock(2, 110, 'boost starts'),
       loggerBlock(3, 120, [2]),
     );
@@ -102,7 +103,7 @@ describe('scanMlgRecords', () => {
     const result = await parseAndScan(bytes);
 
     expect(result.performance.scanMode).toBe('general');
-    expect(result.markers).toEqual([{ timeMs: 0.1, label: 'boost starts' }]);
+    expect(result.markers).toEqual([{ timeMs: 0.1, label: 'boost starts', sourceOffset: header.length + firstRecord.length }]);
     expect([...result.records.timeMs]).toEqual([0, 0.2]);
   });
 

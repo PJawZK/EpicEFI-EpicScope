@@ -1,3 +1,4 @@
+import { getTimeQueryIndex, sliceTimeAxis } from '../../log-model/time-query-index';
 import type {
   NumericChannelBatchResult,
   NumericChannelDataSource,
@@ -93,6 +94,7 @@ export class MlgNumericChannelDataSource implements NumericChannelDataSource {
     this.source = source;
     this.fields = fields;
     this.recordIndex = recordIndex;
+    getTimeQueryIndex(recordIndex.timeMs);
     this.sampleCount = recordIndex.offsets.length;
     this.requiresExplicitBatchSelection = source.size > 128 * 1024 * 1024;
     this.preferredBatchWindowMs = 0;
@@ -181,7 +183,7 @@ export class MlgNumericChannelDataSource implements NumericChannelDataSource {
     const end = offset + sampleCount;
     return {
       startSampleIndex,
-      timeMs: entry.range.timeMs.slice(offset, end),
+      timeMs: sliceTimeAxis(entry.range.timeMs, offset, end),
       values: entry.range.values.slice(offset, end),
       validity: entry.range.validity.slice(offset, end),
     };
@@ -240,7 +242,7 @@ export class MlgNumericChannelDataSource implements NumericChannelDataSource {
     const isFullRange = startSampleIndex === 0 && sampleCount === this.sampleCount;
     const timeMs = isFullRange
       ? this.recordIndex.timeMs
-      : this.recordIndex.timeMs.slice(startSampleIndex, startSampleIndex + sampleCount);
+      : sliceTimeAxis(this.recordIndex.timeMs, startSampleIndex, startSampleIndex + sampleCount);
     const validity = isFullRange
       ? this.recordIndex.crcValid
       : this.recordIndex.crcValid.slice(startSampleIndex, startSampleIndex + sampleCount);
@@ -342,34 +344,7 @@ export class MlgNumericChannelDataSource implements NumericChannelDataSource {
     startMs: number,
     endMs: number,
   ): { readonly startSampleIndex: number; readonly sampleCount: number } {
-    const times = this.recordIndex.timeMs;
-    if (times.length === 0) return { startSampleIndex: 0, sampleCount: 0 };
-
-    const lowTarget = Math.min(startMs, endMs);
-    const highTarget = Math.max(startMs, endMs);
-
-    let low = 0;
-    let high = times.length;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if ((times[mid] ?? Number.POSITIVE_INFINITY) < lowTarget) low = mid + 1;
-      else high = mid;
-    }
-    const startSampleIndex = Math.max(0, low - 1);
-
-    low = startSampleIndex;
-    high = times.length;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if ((times[mid] ?? Number.NEGATIVE_INFINITY) <= highTarget) low = mid + 1;
-      else high = mid;
-    }
-    const endSampleIndex = Math.min(times.length, low + 1);
-
-    return {
-      startSampleIndex,
-      sampleCount: Math.max(0, endSampleIndex - startSampleIndex),
-    };
+    return getTimeQueryIndex(this.recordIndex.timeMs).cover(startMs, endMs, true);
   }
 
   public hasCachedChannelRange(
@@ -406,7 +381,7 @@ export class MlgNumericChannelDataSource implements NumericChannelDataSource {
     }
 
     const values = new Float64Array(sampleCount);
-    const timeMs = this.recordIndex.timeMs.slice(startSampleIndex, startSampleIndex + sampleCount);
+    const timeMs = sliceTimeAxis(this.recordIndex.timeMs, startSampleIndex, startSampleIndex + sampleCount);
     const validity = this.recordIndex.crcValid.slice(startSampleIndex, startSampleIndex + sampleCount);
     const firstChunk = Math.floor(startSampleIndex / DECODED_CHANNEL_CHUNK_SAMPLES);
     const lastChunk = Math.floor((startSampleIndex + sampleCount - 1) / DECODED_CHANNEL_CHUNK_SAMPLES);

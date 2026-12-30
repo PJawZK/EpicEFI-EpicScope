@@ -1,3 +1,4 @@
+import { viewTimeAxis } from '../../../../core/log-model/time-query-index';
 import { createOwnerEvidence, rejectOwnerCompletion } from '../observability/producers/owner';
 import type { Operation } from '../observability/operation';
 import type { ObservabilityRecorder } from '../observability/recorder';
@@ -299,7 +300,7 @@ export function createHistogramMathChannelsView(observability?: ObservabilityRec
       if (sampled) {
         byId.set(anchorId, { ...anchor, range: {
           startSampleIndex: anchor.range.startSampleIndex,
-          timeMs: anchor.range.timeMs.subarray(0, MAX_PREVIEW_SAMPLES),
+          timeMs: viewTimeAxis(anchor.range.timeMs, 0, MAX_PREVIEW_SAMPLES),
           values: anchor.range.values.subarray(0, MAX_PREVIEW_SAMPLES),
           validity: anchor.range.validity.subarray(0, MAX_PREVIEW_SAMPLES),
         } });

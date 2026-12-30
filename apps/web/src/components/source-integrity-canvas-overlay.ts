@@ -1,11 +1,20 @@
-import { createOrderedBridgeLookup } from './source-integrity-bridges';
+import {sourceIntegrityDisplayClusters,sourceIntegrityMarkerColor} from '../app/source-integrity-markers';
+import { createOrderedBridgeLookup, trustedNeighborBridge } from './source-integrity-bridges';
 import type { NumericChannelRange } from '../../../../core/log-model/log-types';
-import type { SourceIntegrityMarker } from '../app/source-integrity-markers';
+import type { DiagnosticMarkerPlacement, SourceIntegrityMarker } from '../app/source-integrity-markers';
 
 const MAX_RENDERED_VIEWPORT_SPAN_MS = 120_000;
 const HIT_RADIUS_PX = 12;
 const ICON_RADIUS_PX = 8;
 const BRIDGE_DASH = [3, 4] as const;
+
+const STRIP_LANE_HEIGHT = 18;
+
+interface SourceIntegrityPlacement {
+  readonly markers: readonly SourceIntegrityMarker[];
+  readonly lanes: readonly SourceIntegrityMarker['kind'][];
+  readonly stripHeight: number;
+}
 
 export interface SourceIntegrityOverlayTrace {
   readonly range: NumericChannelRange;
@@ -23,12 +32,17 @@ export interface SourceIntegrityOverlayDrawContext {
   readonly visibleStartMs: number;
   readonly visibleEndMs: number;
   readonly traces: readonly SourceIntegrityOverlayTrace[];
+  readonly placement: SourceIntegrityPlacement;
   xForTime(timeMs: number): number;
 }
 
 export interface SourceIntegrityCanvasOverlay {
   /** Markers are ordered by source-relative time by the Logger projection. */
   setMarkers(markers: readonly SourceIntegrityMarker[]): void;
+  place(
+    width: number, height: number, startMs: number, endMs: number,
+    channelIds: ReadonlyMap<string, unknown>, rows: number, preference: DiagnosticMarkerPlacement,
+  ): SourceIntegrityPlacement;
   dismissNotice(target: Node): void;
   dispose(): void;
   draw(
@@ -52,15 +66,27 @@ function formatElapsedTime(timeMs: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`;
 }
 
-function markerExplanation(marker: SourceIntegrityMarker): string {
-  const at = formatElapsedTime(marker.timeMs);
+const markerPresentation = {
+  'corrupt-record': { label: 'CRC exclusion', glyph: '!' },
+  'timestamp-gap': { label: 'Clock discontinuity', glyph: 'Δ' },
+  'channel-unavailable': { label: 'Channel unavailable', glyph: 'i' },
+  'delivery-loss': { label: 'Delivery loss', glyph: '×' },
+  'recovered-retry': { label: 'Recovered retry', glyph: '↻' },
+  'cadence-observation': { label: 'Cadence observation', glyph: '·' },
+} satisfies Record<SourceIntegrityMarker['kind'], { label: string; glyph: string }>;
+
+export function markerExplanation(marker: SourceIntegrityMarker): string {
+  const at = formatElapsedTime(marker.canonicalTimeMs??marker.timeMs);
+
+  if(marker.clusteredEventCount!==undefined)return `Source integrity at ${at}: ${marker.message} Pixel clustering does not establish a shared cause.`;
   if (marker.kind === 'corrupt-record') {
     const count = marker.count > 1 ? `${marker.count} CRC-invalid source records` : 'CRC-invalid source record';
-    return `Imported log data issue at ${at} · ${count}. The dotted bridge spans data EpicScope cannot trust; the solid trace resumes at the next trusted sample.`;
+    return `Imported log data issue at ${at} · ${count}. A dotted bridge, when shown, spans untrusted measurements, not a proven loss duration. Source diagnostic: ${marker.message}`;
   }
   if (marker.kind === 'timestamp-gap') {
-    return `Imported log data issue at ${at} · timestamp/data gap. The dotted bridge marks the interval where source data is missing.`;
+    return `Imported log data issue at ${at} · recording-time discontinuity; cause unknown. This diagnostic does not establish packet loss or an exact missing-record count. ${marker.message}`;
   }
+  if (marker.kind === 'channel-unavailable') return `Channel availability at ${at}: ${marker.message}`;
   if (marker.kind === 'delivery-loss') {
     return `Recorded source data issue at ${at} · delivery loss. The dotted bridge marks the interval where source data is missing.`;
   }
@@ -84,16 +110,6 @@ function nearestHit(
   return best;
 }
 
-function markerLowerBound(markers: readonly SourceIntegrityMarker[], timeMs: number): number {
-  let low = 0, high = markers.length;
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
-    if (markers[middle]!.timeMs < timeMs) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
 function yForValue(trace: SourceIntegrityOverlayTrace, value: number): number {
   const span = Math.max(1e-9, trace.valueMax - trace.valueMin);
   const normalized = (value - trace.valueMin) / span;
@@ -106,11 +122,14 @@ export function createSourceIntegrityCanvasOverlay(
 ): SourceIntegrityCanvasOverlay {
   let markers: readonly SourceIntegrityMarker[] = [];
   let disposed = false;
+  let autoStrip = false;
   let hitTargets: readonly MarkerHitTarget[] = [];
 
   const graphRoot = canvas.closest<HTMLElement>('.graph-viewport');
   const notice = graphRoot?.querySelector<HTMLElement>('.graph-toast');
   const noticeMessage = graphRoot?.querySelector<HTMLElement>('.graph-toast-message');
+  const details = graphRoot?.querySelector<HTMLDetailsElement>('.graph-toast-details');
+  const evidence = details?.querySelector<HTMLElement>('.graph-toast-evidence');
 
   const hideNotice = (): void => {
     if (!notice) return;
@@ -118,13 +137,20 @@ export function createSourceIntegrityCanvasOverlay(
     notice.classList.remove('graph-toast--leaving');
   };
 
-  const showPersistentNotice = (message: string): void => {
-    if (!notice || !noticeMessage) {
-      showMessage(message);
+  const showPersistentNotice = (marker: SourceIntegrityMarker): void => {
+    if (!notice || !noticeMessage || !details || !evidence) {
+      showMessage(markerExplanation(marker));
       return;
     }
-    noticeMessage.textContent = message;
+    const category = markerPresentation[marker.kind];
+    const at = formatElapsedTime(marker.canonicalTimeMs ?? marker.timeMs);
+    const count = marker.count > 1 ? ` · ${marker.count} occurrences` : '';
+    noticeMessage.textContent = `${category.label} · ${at}${count}`;
+    evidence.textContent = markerExplanation(marker);
+    details.open = false;
+    details.hidden = false;
     notice.hidden = false;
+    notice.classList.add('graph-toast--diagnostic');
     notice.classList.remove('graph-toast--leaving');
   };
 
@@ -139,11 +165,32 @@ export function createSourceIntegrityCanvasOverlay(
       event.clientY - rect.top,
     );
     if (!hit) return;
-    showPersistentNotice(markerExplanation(hit.marker));
+    showPersistentNotice(hit.marker);
   };
   canvas.addEventListener('click', onClick);
 
   return {
+    place(width, height, startMs, endMs, channelIds, rows, preference) {
+      hitTargets = [];
+      const visible = disposed || channelIds.size === 0 || !markers.length
+        ? []
+        : sourceIntegrityDisplayClusters(markers, startMs, endMs, width).filter(marker =>
+            marker.kind !== 'channel-unavailable' || channelIds.has(marker.evidence?.channelId ?? ''),
+          );
+      const lanes = [...new Set(visible.map(marker => marker.kind))].sort();
+      const stripHeight = lanes.length * STRIP_LANE_HEIGHT + 4;
+      // Reserving drawing space does not resize the canvas box observed by the
+      // graph. Separate entry and exit thresholds avoid flicker near a boundary.
+      const remaining = height - 12 - stripHeight;
+      if (preference === 'auto' && visible.length > 0) {
+        autoStrip = width >= (autoStrip ? 300 : 340)
+          && remaining >= Math.max(autoStrip ? 152 : 180, rows * (autoStrip ? 36 : 42));
+      }
+      const useStrip = preference === 'auto'
+        ? autoStrip
+        : preference === 'strip' && width >= 32 && remaining >= Math.max(32, rows * 16);
+      return { markers: visible, lanes, stripHeight: useStrip && visible.length > 0 ? stripHeight : 0 };
+    },
     setMarkers(nextMarkers) {
       if (disposed || markers === nextMarkers) return;
       markers = nextMarkers;
@@ -164,18 +211,8 @@ export function createSourceIntegrityCanvasOverlay(
     draw: (context, layout) => {
       hitTargets = [];
       const span = layout.visibleEndMs - layout.visibleStartMs;
-      if (
-        disposed
-        || span <= 0
-        || span > MAX_RENDERED_VIEWPORT_SPAN_MS
-        || markers.length === 0
-        || layout.traces.length === 0
-      ) {
-        return;
-      }
-
-      const start = markerLowerBound(markers, layout.visibleStartMs);
-      if (start >= markers.length || markers[start]!.timeMs > layout.visibleEndMs) return;
+      const { markers: visibleMarkers, lanes, stripHeight } = layout.placement;
+      if (!visibleMarkers.length) return;
       const lookups = layout.traces.map(trace => ({ trace, lookup: createOrderedBridgeLookup(trace.range) }));
 
       const nextTargets: MarkerHitTarget[] = [];
@@ -184,24 +221,23 @@ export function createSourceIntegrityCanvasOverlay(
       context.textAlign = 'center';
       context.textBaseline = 'middle';
 
-      for (let index = start; index < markers.length; index += 1) {
-        const marker = markers[index]!;
-        if (marker.timeMs > layout.visibleEndMs) break;
-        if (!marker.breaksContinuity) continue;
+      if (stripHeight > 0) {
+        context.fillStyle = '#102533';
+        context.fillRect(0, 0, layout.width, stripHeight);
+        context.fillStyle = '#294251';
+        context.fillRect(0, stripHeight - 1, layout.width, 1);
+      }
+
+      for (const marker of visibleMarkers) {
         const bridges = [];
-        for (const { trace, lookup } of lookups) {
-          const bridge = lookup(marker.timeMs);
+        for (const { trace, lookup } of span<=MAX_RENDERED_VIEWPORT_SPAN_MS && (marker.kind==="corrupt-record" || marker.kind==="delivery-loss") ? lookups : []) {
+          const bridge = marker.evidence?.timeAnchor === 'trusted-neighbors' && !marker.clusteredEventCount
+            ? trustedNeighborBridge(trace.range, marker.evidence)
+            : lookup(marker.timeMs);
           if (bridge) bridges.push({ trace, bridge });
         }
 
-        let markerX = layout.xForTime(marker.timeMs);
-        if (bridges.length > 0) {
-          const first = bridges[0]!;
-          markerX = (
-            layout.xForTime(first.bridge.before.timeMs)
-            + layout.xForTime(first.bridge.after.timeMs)
-          ) / 2;
-        }
+        const markerX = layout.xForTime(marker.timeMs);
         if (markerX < layout.inset || markerX > layout.width - layout.inset) continue;
 
         for (const { trace, bridge } of bridges) {
@@ -228,12 +264,14 @@ export function createSourceIntegrityCanvasOverlay(
           context.fill();
         }
 
-        const markerY = Math.min(
+        const markerY = stripHeight > 0
+          ? 2 + STRIP_LANE_HEIGHT * (lanes.indexOf(marker.kind) + 0.5)
+          : Math.min(
           layout.height - layout.inset - ICON_RADIUS_PX,
-          Math.max(layout.inset + ICON_RADIUS_PX, layout.height / 2),
+          Math.max(layout.inset + ICON_RADIUS_PX, layout.height / 2 + (marker.kind==='timestamp-gap'?-22:marker.kind==='channel-unavailable'?22:0)),
         );
         context.fillStyle = 'rgba(22, 28, 33, 0.96)';
-        context.strokeStyle = 'rgba(239, 108, 117, 0.98)';
+        context.strokeStyle = sourceIntegrityMarkerColor(marker);
         context.lineWidth = 1.5;
         context.beginPath();
         context.arc(markerX, markerY, ICON_RADIUS_PX, 0, Math.PI * 2);
@@ -241,7 +279,7 @@ export function createSourceIntegrityCanvasOverlay(
         context.stroke();
 
         context.fillStyle = 'rgba(255, 221, 224, 0.98)';
-        context.fillText('!', markerX, markerY + 0.5);
+        context.fillText(markerPresentation[marker.kind].glyph, markerX, markerY + 0.5);
         nextTargets.push({ x: markerX, y: markerY, marker });
       }
 

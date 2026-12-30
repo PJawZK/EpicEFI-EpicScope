@@ -1,3 +1,4 @@
+import type { MlgTimeResolution } from '../../../../core/parsers/mlg/mlg-time-authority';
 import type {
   ImportedLogSummary,
   LogSourceIdentity,
@@ -97,6 +98,7 @@ export interface MlgWorkerIndexedPayload {
 export type MlgValidationMode = 'serial' | 'parallel';
 
 export interface MlgWorkerValidatedPayload {
+  readonly timeResolution: MlgTimeResolution;
   readonly crcValid: Uint8Array;
   readonly diagnostics: readonly ParserDiagnostic[];
   readonly performance: MlgCrcValidationPerformance;
