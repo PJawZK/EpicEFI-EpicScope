@@ -2,6 +2,12 @@
 
 Recovery validation updated 2026-12-30. The production baseline below remains historical. This is the **current continuation index**. Full prior handoff content was preserved in [the October archive](handoffs/ARCHIVE_THROUGH_2026-10-26.md).
 
+## Integration baseline for native ETL
+
+The recovery and Idle Analyzer integration carries forward approved recovery commit `10f5360` and its Idle Analyzer ancestor `ea2da15`. The merge also preserves main's separate VE provenance handoff at `20791b6`. This is the baseline for ETL work.
+
+Idle's recorded-evidence modes and descriptive individual-recording Stability comparison are available for continued validation. Remaining work includes matched B qualification and alignment, runtime tune attribution and controller evidence, versioned Idle session persistence and plans, and the final manual and hardware acceptance gate. The [Idle stage status](reference/idle-analyzer/NATIVE_STAGE_STATUS.md) tracks those gaps. Historical MLG INI/MSQ-dependent numerical validation stays deferred.
+
 ## VE Analyzer UI continuation — 2026-12-29
 
 This section preserves the latest chat-reported work for continuation, not a verified production release. The previously reported branch `ui/ve-analyzer-v50-reconcile` could not be resolved on GitHub during this handoff refresh (404). The branch search returned `ui/ve-analyzer-v50-port`, which has an older handoff; do not assume it is equivalent. Last chat-reported reconcile commit: `a2266d6175fd41da705c057d200fa1b3abe9f263`; full Web CI was reported passed in that chat, not independently revalidated here. Locate the actual current checkout/commit and compare with main before continuing. Do not recreate or merge a branch from this report alone.
